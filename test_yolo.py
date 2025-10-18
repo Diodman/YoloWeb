@@ -70,3 +70,4 @@ if __name__ == "__main__":
         test_yolo_detection()
     
     print("\n✅ Тестирование завершено!")
+
