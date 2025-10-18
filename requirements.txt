@@ -16,4 +16,5 @@ Pillow==10.0.1
 numpy==1.24.3
 torch==2.0.1
 torchvision==0.15.2
+yt-dlp==2023.10.13
 

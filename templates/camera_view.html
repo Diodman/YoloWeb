@@ -272,7 +272,7 @@ function resizeCanvas() {
 }
 
 function startCameraDetection() {
-    // Запускаем обработку камеры на бэкенде
+    // Запускаем фоновую детекцию камеры на бэкенде
     fetch(`/api/cameras/{{ camera.id }}/start`, {
         method: 'POST',
         headers: {
@@ -282,14 +282,14 @@ function startCameraDetection() {
     .then(response => response.json())
     .then(data => {
         if (data.success) {
-            console.log('Камера запущена для детекции');
+            console.log('[INFO] Camera started for background detection');
             startDetectionLoop();
         } else {
-            console.error('Ошибка запуска камеры:', data.error);
+            console.error('[ERROR] Camera start error:', data.error);
         }
     })
     .catch(error => {
-        console.error('Ошибка:', error);
+        console.error('[ERROR] Camera start error:', error);
     });
 }
 
@@ -307,7 +307,8 @@ function startDetectionLoop() {
 }
 
 function getRecentDetections() {
-    fetch('/api/detections/recent?limit=5')
+    // Получаем детекции для текущей камеры
+    fetch(`/api/detections/recent?limit=5&camera_id={{ camera.id }}`)
     .then(response => response.json())
     .then(data => {
         if (data.success && data.detections) {
@@ -315,7 +316,19 @@ function getRecentDetections() {
         }
     })
     .catch(error => {
-        console.error('Ошибка получения детекций:', error);
+        console.error('[ERROR] Detection fetch error:', error);
+    });
+    
+    // Получаем статус фоновой детекции
+    fetch('/api/background/status')
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            updateBackgroundStatus(data);
+        }
+    })
+    .catch(error => {
+        console.error('[ERROR] Background status error:', error);
     });
 }
 
@@ -331,7 +344,7 @@ function updateDetectionDisplay(detections) {
         detectionCount.textContent = detections.length;
     }
     
-    // Обновляем FPS
+    // Обновляем FPS (показываем частоту обновления интерфейса)
     frameCount++;
     const now = Date.now();
     if (now - lastDetectionTime >= 1000) {
@@ -349,6 +362,41 @@ function updateDetectionDisplay(detections) {
     // В реальном приложении здесь будут координаты из API
     if (detections.length > 0) {
         drawRandomDetections(detections.length);
+    }
+}
+
+function updateBackgroundStatus(data) {
+    // Обновляем информацию о фоновой детекции
+    const cameraId = {{ camera.id }};
+    const cameraStatus = data.statuses[cameraId];
+    
+    if (cameraStatus) {
+        const detectionCount = document.getElementById('detection-count');
+        if (detectionCount) {
+            detectionCount.textContent = cameraStatus.detection_count || 0;
+        }
+        
+        // Обновляем FPS на основе реальных данных
+        const fpsElement = document.getElementById('detection-fps');
+        if (fpsElement) {
+            // Показываем частоту детекций в минуту
+            const detectionsPerMinute = (cameraStatus.detection_count || 0) * 12; // Каждые 5 секунд
+            const fps = Math.round(detectionsPerMinute / 60 * 10) / 10;
+            fpsElement.textContent = fps > 0 ? fps : '0.0';
+        }
+        
+        // Обновляем статус кнопки
+        const button = document.getElementById('detection-toggle');
+        if (button) {
+            if (cameraStatus.status === 'active') {
+                button.className = 'px-3 py-1 bg-green-600 hover:bg-green-700 rounded text-sm';
+                button.innerHTML = '<i data-feather="eye" class="w-4 h-4 mr-1"></i>Детекция ВКЛ';
+            } else {
+                button.className = 'px-3 py-1 bg-red-600 hover:bg-red-700 rounded text-sm';
+                button.innerHTML = '<i data-feather="eye-off" class="w-4 h-4 mr-1"></i>Детекция ВЫКЛ';
+            }
+            feather.replace();
+        }
     }
 }
 
@@ -377,22 +425,57 @@ function drawRandomDetections(count) {
 function toggleDetection() {
     detectionEnabled = !detectionEnabled;
     const button = document.getElementById('detection-toggle');
-    const icon = button.querySelector('i');
     
     if (detectionEnabled) {
-        button.className = 'px-3 py-1 bg-green-600 hover:bg-green-700 rounded text-sm';
-        button.innerHTML = '<i data-feather="eye" class="w-4 h-4 mr-1"></i>Детекция ВКЛ';
-        startDetectionLoop();
+        // Запускаем фоновую детекцию
+        fetch(`/api/cameras/{{ camera.id }}/start`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            }
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                button.className = 'px-3 py-1 bg-green-600 hover:bg-green-700 rounded text-sm';
+                button.innerHTML = '<i data-feather="eye" class="w-4 h-4 mr-1"></i>Детекция ВКЛ';
+                startDetectionLoop();
+                console.log('[INFO] Background detection started');
+            } else {
+                console.error('[ERROR] Failed to start detection:', data.error);
+            }
+        })
+        .catch(error => {
+            console.error('[ERROR] Detection start error:', error);
+        });
     } else {
-        button.className = 'px-3 py-1 bg-red-600 hover:bg-red-700 rounded text-sm';
-        button.innerHTML = '<i data-feather="eye-off" class="w-4 h-4 mr-1"></i>Детекция ВЫКЛ';
-        if (detectionInterval) {
-            clearInterval(detectionInterval);
-        }
-        // Очищаем canvas
-        if (detectionCtx) {
-            detectionCtx.clearRect(0, 0, detectionCanvas.width, detectionCanvas.height);
-        }
+        // Останавливаем фоновую детекцию
+        fetch(`/api/cameras/{{ camera.id }}/stop`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            }
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                button.className = 'px-3 py-1 bg-red-600 hover:bg-red-700 rounded text-sm';
+                button.innerHTML = '<i data-feather="eye-off" class="w-4 h-4 mr-1"></i>Детекция ВЫКЛ';
+                if (detectionInterval) {
+                    clearInterval(detectionInterval);
+                }
+                // Очищаем canvas
+                if (detectionCtx) {
+                    detectionCtx.clearRect(0, 0, detectionCanvas.width, detectionCanvas.height);
+                }
+                console.log('[INFO] Background detection stopped');
+            } else {
+                console.error('[ERROR] Failed to stop detection:', data.error);
+            }
+        })
+        .catch(error => {
+            console.error('[ERROR] Detection stop error:', error);
+        });
     }
     
     feather.replace();

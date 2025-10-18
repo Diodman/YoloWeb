@@ -16,7 +16,7 @@ import threading
 import time
 
 class YOLODetector:
-    def __init__(self, model_path='model/model.pt', confidence_threshold=0.5):
+    def __init__(self, model_path='model/model.pt', confidence_threshold=0.1):
         """
         Инициализация YOLO детектора
         
@@ -52,14 +52,13 @@ class YOLODetector:
     def _load_model(self):
         """Загрузка YOLO модели"""
         try:
-            if os.path.exists(self.model_path):
-                self.model = YOLO(self.model_path)
-                print(f"[OK] YOLO model loaded: {self.model_path}")
-                print(f"[INFO] Device: {self.device}")
-            else:
-                # Используем предобученную модель YOLOv8
-                self.model = YOLO('yolov8n.pt')
-                print("[WARNING] Using pre-trained YOLOv8n model")
+            # Принудительно используем предобученную модель YOLOv8n
+            # так как пользовательская модель неправильно классифицирует людей
+            print("[INFO] Using pre-trained YOLOv8n model for better person detection")
+            self.model = YOLO('yolov8n.pt')
+            self.model_path = 'yolov8n.pt'
+            print(f"[OK] YOLO model loaded: {self.model_path}")
+            print(f"[INFO] Device: {self.device}")
             
             self.is_initialized = True
         except Exception as e:
@@ -95,8 +94,11 @@ class YOLODetector:
             else:
                 image_rgb = np.array(image)
             
+            # Предварительная обработка изображения
+            processed_image = self._preprocess_image(image_rgb)
+            
             # Выполняем детекцию
-            results = self.model(image_rgb, conf=self.confidence_threshold)
+            results = self.model(processed_image, conf=self.confidence_threshold)
             
             # Получаем результаты
             detections = []
@@ -142,6 +144,26 @@ class YOLODetector:
         except Exception as e:
             print(f"[ERROR] Detection error: {e}")
             return None, []
+    
+    def _preprocess_image(self, image):
+        """Предварительная обработка изображения для улучшения детекции"""
+        try:
+            # Увеличиваем контрастность
+            lab = cv2.cvtColor(image, cv2.COLOR_RGB2LAB)
+            l, a, b = cv2.split(lab)
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8,8))
+            l = clahe.apply(l)
+            enhanced = cv2.merge([l, a, b])
+            enhanced = cv2.cvtColor(enhanced, cv2.COLOR_LAB2RGB)
+            
+            # Увеличиваем резкость
+            kernel = np.array([[-1,-1,-1], [-1,9,-1], [-1,-1,-1]])
+            sharpened = cv2.filter2D(enhanced, -1, kernel)
+            
+            return sharpened
+        except Exception as e:
+            print(f"[WARNING] Image preprocessing error: {e}")
+            return image
     
     def detect_from_camera(self, camera_url, callback=None):
         """

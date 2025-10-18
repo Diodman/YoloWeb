@@ -12,6 +12,9 @@ import base64
 import numpy as np
 from yolo_detector import yolo_detector
 from camera_stream import stream_processor
+from background_detector import background_detector
+from youtube_processor import youtube_processor
+from youtube_stream_detector import youtube_stream_detector
 
 app = Flask(__name__)
 
@@ -376,14 +379,28 @@ def api_start_camera(camera_id):
         if not camera:
             return jsonify({'success': False, 'error': 'Camera not found'}), 404
         
-        # Запускаем обработку потока
-        success = stream_processor.start_camera_stream(
-            camera_id=camera_id,
-            camera_url=camera.stream_url or 0,  # Используем индекс 0 если URL не указан
-            user_id=current_user.id,
-            db=db,
-            Detection=Detection
-        )
+        # Определяем тип камеры
+        is_youtube = camera.stream_url and ('youtube.com' in camera.stream_url or 'youtu.be' in camera.stream_url)
+        
+        if is_youtube:
+            # Для YouTube используем новый детектор стримов
+            success = youtube_stream_detector.start_youtube_detection(
+                camera_id=camera_id,
+                youtube_url=camera.stream_url,
+                user_id=current_user.id,
+                db=db,
+                Detection=Detection
+            )
+        else:
+            # Для обычных камер используем фоновую детекцию
+            success = background_detector.start_background_detection(
+                camera_id=camera_id,
+                camera_url=camera.stream_url or 0,
+                user_id=current_user.id,
+                db=db,
+                Detection=Detection,
+                Camera=Camera
+            )
         
         if success:
             # Обновляем статус камеры
@@ -406,8 +423,15 @@ def api_stop_camera(camera_id):
         if not camera:
             return jsonify({'success': False, 'error': 'Camera not found'}), 404
         
-        # Останавливаем обработку потока
-        success = stream_processor.stop_camera_stream(camera_id)
+        # Определяем тип камеры и останавливаем соответствующий процессор
+        is_youtube = camera.stream_url and ('youtube.com' in camera.stream_url or 'youtu.be' in camera.stream_url)
+        
+        if is_youtube:
+            # Останавливаем YouTube детектор стримов
+            success = youtube_stream_detector.stop_youtube_detection(camera_id)
+        else:
+            # Останавливаем фоновую детекцию
+            success = background_detector.stop_background_detection(camera_id)
         
         if success:
             # Обновляем статус камеры
@@ -430,8 +454,15 @@ def api_camera_status(camera_id):
         if not camera:
             return jsonify({'success': False, 'error': 'Camera not found'}), 404
         
-        # Получаем статус из процессора потоков
-        stream_status = stream_processor.get_camera_status(camera_id)
+        # Определяем тип камеры и получаем статус из соответствующего процессора
+        is_youtube = camera.stream_url and ('youtube.com' in camera.stream_url or 'youtu.be' in camera.stream_url)
+        
+        if is_youtube:
+            # Получаем статус YouTube детектора стримов
+            stream_status = youtube_stream_detector.get_stream_status(camera_id)
+        else:
+            # Получаем статус фоновой детекции
+            stream_status = background_detector.get_camera_status(camera_id)
         
         return jsonify({
             'success': True,
@@ -440,7 +471,8 @@ def api_camera_status(camera_id):
                 'name': camera.name,
                 'status': camera.status,
                 'stream_status': stream_status,
-                'last_detection': stream_status.get('last_detection') if stream_status else None
+                'last_detection': stream_status.get('last_detection') if stream_status else None,
+                'detection_count': stream_status.get('detection_count', 0) if stream_status else 0
             }
         })
     
@@ -482,6 +514,44 @@ def api_recent_detections():
                 'camera_name': d.camera.name,
                 'image_url': d.image_url
             } for d in detections]
+        })
+    
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/background/status', methods=['GET'])
+@login_required
+def api_background_status():
+    """Получение статуса фоновых детекций"""
+    try:
+        # Получаем статус всех активных камер
+        active_cameras = background_detector.get_all_active_cameras()
+        youtube_streams = youtube_stream_detector.get_all_active_streams()
+        
+        # Объединяем статусы
+        all_statuses = {}
+        for camera_id, status in active_cameras.items():
+            all_statuses[camera_id] = {
+                'type': 'background',
+                'status': status['status'],
+                'detection_count': status.get('detection_count', 0),
+                'last_detection': status.get('last_detection')
+            }
+        
+        for camera_id, status in youtube_streams.items():
+            all_statuses[camera_id] = {
+                'type': 'youtube',
+                'status': status['status'],
+                'detection_count': status.get('frame_count', 0),
+                'last_detection': status.get('last_detection')
+            }
+        
+        return jsonify({
+            'success': True,
+            'active_cameras': len(all_statuses),
+            'background_cameras': len(active_cameras),
+            'youtube_streams': len(youtube_streams),
+            'statuses': all_statuses
         })
     
     except Exception as e:
