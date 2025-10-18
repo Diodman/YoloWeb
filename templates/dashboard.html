@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+
+{% block title %}YOLO Vision Sentinel | Панель управления{% endblock %}
+{% block page_title %}Панель управления{% endblock %}
+
+{% block content %}
+<!-- Статистические карточки -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+    <div class="bg-white rounded-lg shadow p-6 hover-lift">
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-sm font-medium text-secondary-600">Активные камеры</p>
+                <p class="text-3xl font-bold text-secondary-900 mt-2" data-stat="active-cameras">{{ stats.active_cameras }}</p>
+                {% if stats.active_cameras > 0 %}
+                <p class="text-xs text-green-600 mt-1">✓ Системы работают</p>
+                {% else %}
+                <p class="text-xs text-gray-500 mt-1">Нет активных камер</p>
+                {% endif %}
+            </div>
+            <div class="p-3 rounded-full bg-primary-50 text-primary-600">
+                <i data-feather="video" class="w-6 h-6"></i>
+            </div>
+        </div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6 hover-lift">
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-sm font-medium text-secondary-600">Обнаружения сегодня</p>
+                <p class="text-3xl font-bold text-secondary-900 mt-2" data-stat="detections-today">{{ stats.detections_today }}</p>
+                {% if stats.detections_today > 0 %}
+                <p class="text-xs text-blue-600 mt-1">📊 Активность зафиксирована</p>
+                {% else %}
+                <p class="text-xs text-gray-500 mt-1">Обнаружений нет</p>
+                {% endif %}
+            </div>
+            <div class="p-3 rounded-full bg-green-50 text-green-600">
+                <i data-feather="alert-circle" class="w-6 h-6"></i>
+            </div>
+        </div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6 hover-lift">
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-sm font-medium text-secondary-600">Предупреждения</p>
+                <p class="text-3xl font-bold text-secondary-900 mt-2" data-stat="alerts-today">{{ stats.alerts_today }}</p>
+                {% if stats.alerts_today > 0 %}
+                <p class="text-xs text-orange-600 mt-1">⚠️ Требует внимания</p>
+                {% else %}
+                <p class="text-xs text-green-600 mt-1">✓ Все в порядке</p>
+                {% endif %}
+            </div>
+            <div class="p-3 rounded-full bg-red-50 text-red-600">
+                <i data-feather="bell" class="w-6 h-6"></i>
+            </div>
+        </div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6 hover-lift">
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-sm font-medium text-secondary-600">Экспорт видео</p>
+                <p class="text-3xl font-bold text-secondary-900 mt-2" data-stat="video-exports">{{ stats.video_exports }}</p>
+                <p class="text-xs text-gray-500 mt-1">Функция в разработке</p>
+            </div>
+            <div class="p-3 rounded-full bg-purple-50 text-purple-600">
+                <i data-feather="film" class="w-6 h-6"></i>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Последние обнаружения -->
+{% if recent_detections %}
+<div class="mb-8">
+    <div class="flex items-center justify-between mb-4">
+        <h2 class="text-xl font-semibold text-secondary-900">Последние обнаружения</h2>
+        <a href="{{ url_for('detections_page') }}" class="text-primary-600 hover:text-primary-800 font-medium">Показать все</a>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+        {% for detection in recent_detections %}
+        <div class="bg-white rounded-lg shadow-md overflow-hidden transition-all duration-300 detection-card">
+            <div class="relative h-48">
+                {% if detection.image_url %}
+                <img src="{{ detection.image_url }}" class="w-full h-full object-cover" alt="Обнаружение">
+                {% else %}
+                <div class="w-full h-full bg-gray-200 flex items-center justify-center">
+                    <i data-feather="image" class="w-12 h-12 text-gray-400"></i>
+                </div>
+                {% endif %}
+                <div class="absolute top-2 left-2">
+                    <span class="px-2 py-1 text-xs rounded-full {% if detection.object_type == 'Person' %}badge-person{% else %}badge-vehicle{% endif %}">
+                        {{ detection.object_type }}
+                    </span>
+                </div>
+                <div class="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-3">
+                    <p class="text-xs text-white">{{ detection.timestamp.strftime('%d.%m.%Y %H:%M') }}</p>
+                </div>
+            </div>
+            <div class="p-4">
+                <h3 class="font-medium text-secondary-900">{{ detection.camera.name }}</h3>
+                <div class="flex items-center justify-between mt-2">
+                    <p class="text-sm text-secondary-500">Уверенность: {{ "%.0f"|format(detection.confidence) }}%</p>
+                    <button class="text-primary-600 hover:text-primary-800 text-sm font-medium">Подробнее</button>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
+
+<!-- Уведомления -->
+<div>
+    <div class="flex items-center justify-between mb-4">
+        <h2 class="text-xl font-semibold text-secondary-900">Уведомления</h2>
+    </div>
+    <div class="bg-white rounded-lg shadow overflow-hidden">
+        <ul class="divide-y divide-gray-200">
+            {% for notification in notifications %}
+            <li class="p-4 hover:bg-gray-50">
+                <div class="flex items-start">
+                    <div class="flex-shrink-0 p-2 rounded-full notification-{{ notification.type }}">
+                        <i data-feather="{% if notification.type == 'error' %}alert-triangle{% elif notification.type == 'warning' %}alert-circle{% elif notification.type == 'info' %}info{% else %}check-circle{% endif %}" class="w-5 h-5"></i>
+                    </div>
+                    <div class="ml-3">
+                        <p class="text-sm font-medium text-secondary-900">{{ notification.title }}</p>
+                        <p class="text-sm text-secondary-500 mt-1">{{ notification.message }}</p>
+                        <p class="text-xs text-secondary-400 mt-1">{{ notification.time }}</p>
+                    </div>
+                </div>
+            </li>
+            {% endfor %}
+        </ul>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,473 @@
+{% extends "base.html" %}
+
+{% block title %}YOLO Vision Sentinel | Управление камерами{% endblock %}
+{% block page_title %}Управление камерами{% endblock %}
+
+{% block content %}
+<!-- Элементы управления -->
+<div class="bg-white rounded-lg shadow p-6 mb-8">
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between space-y-4 md:space-y-0">
+        <div>
+            <h2 class="text-lg font-medium text-secondary-900">Все камеры</h2>
+            <p class="text-sm text-secondary-500">Управление камерами видеонаблюдения</p>
+        </div>
+        <div class="flex flex-wrap gap-3">
+            <select class="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 text-sm" id="status-filter">
+                <option value="all">Все статусы</option>
+                <option value="active">Активные</option>
+                <option value="inactive">Неактивные</option>
+                <option value="offline">Офлайн</option>
+            </select>
+            <button class="px-3 py-2 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 text-sm flex items-center" onclick="clearFilters()">
+                <i data-feather="x" class="w-4 h-4 mr-2"></i>
+                Сбросить
+            </button>
+            <button class="px-3 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 text-sm flex items-center" onclick="showAddCameraModal()">
+                <i data-feather="plus" class="w-4 h-4 mr-2"></i>
+                Добавить камеру
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Сетка камер -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" id="cameras-grid">
+    {% for camera in cameras %}
+    <div class="bg-white rounded-lg shadow-md overflow-hidden transition-all duration-300 camera-card" data-status="{{ camera.status }}">
+        <div class="relative h-48">
+            {% if camera.status == 'active' %}
+                <div class="w-full h-full bg-gray-200 flex items-center justify-center">
+                    <i data-feather="video" class="w-12 h-12 text-gray-400"></i>
+                </div>
+                <div class="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-4">
+                    <div class="flex items-center">
+                        <div class="w-2 h-2 rounded-full bg-green-500 mr-2"></div>
+                        <span class="text-xs text-white">АКТИВНА</span>
+                    </div>
+                </div>
+            {% else %}
+                <div class="w-full h-full bg-gray-100 flex items-center justify-center">
+                    <i data-feather="wifi-off" class="w-10 h-10 text-gray-400"></i>
+                </div>
+                <div class="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-4">
+                    <div class="flex items-center">
+                        <div class="w-2 h-2 rounded-full {% if camera.status == 'inactive' %}bg-yellow-500{% else %}bg-red-500{% endif %} mr-2"></div>
+                        <span class="text-xs text-white">{{ camera.status.upper() }}</span>
+                    </div>
+                </div>
+            {% endif %}
+        </div>
+        <div class="p-4">
+            <div class="flex items-start justify-between">
+                <div>
+                    <h3 class="font-medium text-secondary-900">{{ camera.name }}</h3>
+                    <p class="text-sm text-secondary-500 mt-1">{{ camera.description or 'Без описания' }}</p>
+                </div>
+                <div class="flex space-x-2">
+                    {% if camera.stream_url %}
+                    <a href="{{ url_for('camera_view', camera_id=camera.id) }}" class="p-2 text-secondary-400 hover:text-green-600 rounded-full hover:bg-green-50" title="Просмотр камеры">
+                        <i data-feather="play" class="w-4 h-4"></i>
+                    </a>
+                    <button class="p-2 text-secondary-400 hover:text-blue-600 rounded-full hover:bg-blue-50" onclick="toggleCameraDetection({{ camera.id }})" title="Управление детекцией" id="detection-btn-{{ camera.id }}">
+                        <i data-feather="eye" class="w-4 h-4"></i>
+                    </button>
+                    {% endif %}
+                    <button class="p-2 text-secondary-400 hover:text-primary-600 rounded-full hover:bg-primary-50" onclick="editCamera({{ camera.id }})" title="Редактировать">
+                        <i data-feather="edit-2" class="w-4 h-4"></i>
+                    </button>
+                    <button class="p-2 text-secondary-400 hover:text-red-600 rounded-full hover:bg-red-50" onclick="deleteCamera({{ camera.id }})" title="Удалить">
+                        <i data-feather="trash-2" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="mt-4 pt-4 border-t border-gray-200">
+                {% if camera.stream_url %}
+                <div class="flex items-center text-sm text-secondary-500">
+                    <i data-feather="link" class="w-4 h-4 mr-2"></i>
+                    <span class="truncate">{{ camera.stream_url }}</span>
+                </div>
+                {% endif %}
+                <div class="flex items-center text-sm text-secondary-500 mt-2">
+                    <i data-feather="calendar" class="w-4 h-4 mr-2"></i>
+                    <span>Добавлена {{ camera.added_date.strftime('%d.%m.%Y') }}</span>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+
+    <!-- Карточка добавления камеры -->
+    <div class="bg-white rounded-lg shadow-md overflow-hidden border-2 border-dashed border-gray-300 hover:border-primary-500 transition-colors duration-300 cursor-pointer" onclick="showAddCameraModal()">
+        <div class="h-full flex flex-col items-center justify-center p-6 text-center">
+            <div class="p-4 rounded-full bg-primary-100 text-primary-600 mb-3">
+                <i data-feather="plus" class="w-6 h-6"></i>
+            </div>
+            <h3 class="text-lg font-medium text-secondary-900">Добавить камеру</h3>
+            <p class="text-sm text-secondary-500 mt-1">Нажмите для настройки новой камеры</p>
+            <p class="text-xs text-gray-400 mt-2">После добавления URL можно будет просматривать видео</p>
+        </div>
+    </div>
+</div>
+
+<!-- Модальное окно добавления камеры -->
+<div class="fixed inset-0 z-50 hidden overflow-y-auto" id="add-camera-modal" aria-labelledby="modal-title" role="dialog" aria-modal="true">
+    <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:block sm:p-0">
+        <div class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity" aria-hidden="true"></div>
+        <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
+        <div class="inline-block align-bottom bg-white rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full">
+            <div class="bg-white px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+                <div class="sm:flex sm:items-start">
+                    <div class="mx-auto flex-shrink-0 flex items-center justify-center h-12 w-12 rounded-full bg-primary-100 sm:mx-0 sm:h-10 sm:w-10">
+                        <i data-feather="video" class="h-6 w-6 text-primary-600"></i>
+                    </div>
+                    <div class="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left w-full">
+                        <h3 class="text-lg leading-6 font-medium text-gray-900" id="modal-title">Добавить новую камеру</h3>
+                        <div class="mt-2">
+                            <form id="add-camera-form" class="space-y-4">
+                                <div>
+                                    <label for="camera-name" class="form-label">Название камеры</label>
+                                    <input type="text" id="camera-name" name="name" class="form-input" required>
+                                </div>
+                                <div>
+                                    <label for="camera-url" class="form-label">URL потока</label>
+                                    <input type="text" id="camera-url" name="stream_url" class="form-input" placeholder="http://... или rtsp://...">
+                                    <p class="text-xs text-gray-500 mt-1">
+                                        Поддерживаемые форматы: HTTP/HTTPS (MP4, WebM, HLS), RTSP (требует прокси)
+                                    </p>
+                                    <div class="text-xs text-gray-400 mt-2">
+                                        <p class="font-medium mb-1">Примеры для прямых эфиров:</p>
+                                        <ul class="space-y-1">
+                                            <li>• HLS: <code class="bg-gray-100 px-1 rounded">http://camera-ip:8080/hls/stream.m3u8</code></li>
+                                            <li>• MP4: <code class="bg-gray-100 px-1 rounded">http://camera-ip:8080/video.mp4</code></li>
+                                            <li>• YouTube: <code class="bg-gray-100 px-1 rounded">https://youtu.be/VIDEO_ID</code></li>
+                                            <li>• YouTube Live: <code class="bg-gray-100 px-1 rounded">https://youtube.com/watch?v=VIDEO_ID</code></li>
+                                        </ul>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label for="camera-description" class="form-label">Описание</label>
+                                    <textarea id="camera-description" name="description" rows="3" class="form-input"></textarea>
+                                </div>
+                                <div class="flex items-center">
+                                    <input id="camera-active" name="active" type="checkbox" class="h-4 w-4 text-primary-600 focus:ring-primary-500 border-gray-300 rounded" checked>
+                                    <label for="camera-active" class="ml-2 block text-sm text-gray-700">Активна</label>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="bg-gray-50 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
+                <button type="submit" form="add-camera-form" class="btn-primary sm:ml-3 sm:w-auto sm:text-sm">
+                    Добавить камеру
+                </button>
+                <button type="button" class="btn-secondary sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm" onclick="closeModal()">
+                    Отмена
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Модальное окно редактирования камеры -->
+<div class="fixed inset-0 z-50 hidden overflow-y-auto" id="edit-camera-modal" aria-labelledby="edit-modal-title" role="dialog" aria-modal="true">
+    <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:block sm:p-0">
+        <div class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity" aria-hidden="true"></div>
+        <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
+        <div class="inline-block align-bottom bg-white rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full">
+            <div class="bg-white px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+                <div class="sm:flex sm:items-start">
+                    <div class="mx-auto flex-shrink-0 flex items-center justify-center h-12 w-12 rounded-full bg-primary-100 sm:mx-0 sm:h-10 sm:w-10">
+                        <i data-feather="edit-2" class="h-6 w-6 text-primary-600"></i>
+                    </div>
+                    <div class="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left w-full">
+                        <h3 class="text-lg leading-6 font-medium text-gray-900" id="edit-modal-title">Редактировать камеру</h3>
+                        <div class="mt-2">
+                            <form id="edit-camera-form" class="space-y-4">
+                                <input type="hidden" id="edit-camera-id" name="camera_id">
+                                <div>
+                                    <label for="edit-camera-name" class="form-label">Название камеры</label>
+                                    <input type="text" id="edit-camera-name" name="name" class="form-input" required>
+                                </div>
+                                <div>
+                                    <label for="edit-camera-url" class="form-label">URL потока</label>
+                                    <input type="text" id="edit-camera-url" name="stream_url" class="form-input" placeholder="http://... или rtsp://...">
+                                    <p class="text-xs text-gray-500 mt-1">
+                                        Поддерживаемые форматы: HTTP/HTTPS (MP4, WebM, HLS), RTSP (требует прокси)
+                                    </p>
+                                    <div class="text-xs text-gray-400 mt-2">
+                                        <p class="font-medium mb-1">Примеры для прямых эфиров:</p>
+                                        <ul class="space-y-1">
+                                            <li>• HLS: <code class="bg-gray-100 px-1 rounded">http://camera-ip:8080/hls/stream.m3u8</code></li>
+                                            <li>• MP4: <code class="bg-gray-100 px-1 rounded">http://camera-ip:8080/video.mp4</code></li>
+                                            <li>• YouTube: <code class="bg-gray-100 px-1 rounded">https://youtu.be/VIDEO_ID</code></li>
+                                            <li>• YouTube Live: <code class="bg-gray-100 px-1 rounded">https://youtube.com/watch?v=VIDEO_ID</code></li>
+                                        </ul>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label for="edit-camera-description" class="form-label">Описание</label>
+                                    <textarea id="edit-camera-description" name="description" rows="3" class="form-input"></textarea>
+                                </div>
+                                <div>
+                                    <label for="edit-camera-status" class="form-label">Статус</label>
+                                    <select id="edit-camera-status" name="status" class="form-input">
+                                        <option value="active">Активна</option>
+                                        <option value="inactive">Неактивна</option>
+                                        <option value="offline">Офлайн</option>
+                                    </select>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="bg-gray-50 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
+                <button type="submit" form="edit-camera-form" class="btn-primary sm:ml-3 sm:w-auto sm:text-sm">
+                    Сохранить изменения
+                </button>
+                <button type="button" class="btn-secondary sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm" onclick="closeEditModal()">
+                    Отмена
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+// Фильтрация по статусу
+document.getElementById('status-filter').addEventListener('change', function() {
+    const status = this.value;
+    const cards = document.querySelectorAll('.camera-card');
+    
+    cards.forEach(card => {
+        if (status === 'all' || card.dataset.status === status) {
+            card.style.display = 'block';
+        } else {
+            card.style.display = 'none';
+        }
+    });
+});
+
+function clearFilters() {
+    document.getElementById('status-filter').value = 'all';
+    const cards = document.querySelectorAll('.camera-card');
+    cards.forEach(card => {
+        card.style.display = 'block';
+    });
+}
+
+function showAddCameraModal() {
+    document.getElementById('add-camera-modal').classList.remove('hidden');
+}
+
+function closeModal() {
+    document.getElementById('add-camera-modal').classList.add('hidden');
+}
+
+function editCamera(cameraId) {
+    // Получаем данные камеры
+    fetch(`/api/cameras/${cameraId}`)
+        .then(response => response.json())
+        .then(result => {
+            if (result.success) {
+                const camera = result.camera;
+                // Заполняем форму редактирования
+                document.getElementById('edit-camera-id').value = camera.id;
+                document.getElementById('edit-camera-name').value = camera.name;
+                document.getElementById('edit-camera-url').value = camera.stream_url || '';
+                document.getElementById('edit-camera-description').value = camera.description || '';
+                document.getElementById('edit-camera-status').value = camera.status;
+                
+                // Показываем модальное окно
+                document.getElementById('edit-camera-modal').classList.remove('hidden');
+            } else {
+                showNotification('Камера не найдена: ' + (result.error || 'Неизвестная ошибка'), 'error');
+            }
+        })
+        .catch(error => {
+            console.error('Error fetching camera:', error);
+            showNotification('Ошибка при загрузке данных камеры', 'error');
+        });
+}
+
+function deleteCamera(cameraId) {
+    if (confirm('Вы уверены, что хотите удалить эту камеру? Это действие нельзя отменить.')) {
+        fetch(`/api/cameras/${cameraId}`, {
+            method: 'DELETE',
+            headers: {
+                'Content-Type': 'application/json',
+            }
+        })
+        .then(response => response.json())
+        .then(result => {
+            if (result.success) {
+                showNotification('Камера успешно удалена', 'success');
+                location.reload();
+            } else {
+                showNotification('Ошибка при удалении камеры: ' + (result.error || 'Неизвестная ошибка'), 'error');
+            }
+        })
+        .catch(error => {
+            console.error('Error deleting camera:', error);
+            showNotification('Ошибка при удалении камеры', 'error');
+        });
+    }
+}
+
+// Обработка формы добавления камеры удалена - используется обработчик из main.js
+
+// Обработка формы редактирования камеры
+document.getElementById('edit-camera-form').addEventListener('submit', function(e) {
+    e.preventDefault();
+    
+    const formData = new FormData(this);
+    const cameraId = formData.get('camera_id');
+    const data = {
+        name: formData.get('name'),
+        description: formData.get('description'),
+        stream_url: formData.get('stream_url'),
+        status: formData.get('status')
+    };
+    
+    // Валидация
+    if (!data.name.trim()) {
+        showNotification('Пожалуйста, введите название камеры', 'error');
+        return;
+    }
+    
+    fetch(`/api/cameras/${cameraId}`, {
+        method: 'PUT',
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(data)
+    })
+    .then(response => response.json())
+    .then(result => {
+        if (result.success) {
+            showNotification('Камера успешно обновлена!', 'success');
+            this.reset();
+            closeEditModal();
+            location.reload();
+        } else {
+            showNotification('Ошибка при обновлении камеры: ' + (result.error || 'Неизвестная ошибка'), 'error');
+        }
+    })
+    .catch(error => {
+        console.error('Error updating camera:', error);
+        showNotification('Ошибка при обновлении камеры', 'error');
+    });
+});
+
+function closeEditModal() {
+    document.getElementById('edit-camera-modal').classList.add('hidden');
+}
+
+// Управление детекцией камер
+function toggleCameraDetection(cameraId) {
+    const button = document.getElementById(`detection-btn-${cameraId}`);
+    const icon = button.querySelector('i');
+    
+    // Проверяем текущий статус камеры
+    fetch(`/api/cameras/${cameraId}/status`)
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            const camera = data.camera;
+            const isActive = camera.status === 'active';
+            
+            if (isActive) {
+                // Останавливаем камеру
+                stopCameraDetection(cameraId);
+            } else {
+                // Запускаем камеру
+                startCameraDetection(cameraId);
+            }
+        } else {
+            showNotification('Ошибка получения статуса камеры: ' + (data.error || 'Неизвестная ошибка'), 'error');
+        }
+    })
+    .catch(error => {
+        console.error('Error getting camera status:', error);
+        showNotification('Ошибка при получении статуса камеры', 'error');
+    });
+}
+
+function startCameraDetection(cameraId) {
+    fetch(`/api/cameras/${cameraId}/start`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        }
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            showNotification('Детекция камеры запущена!', 'success');
+            updateDetectionButton(cameraId, true);
+        } else {
+            showNotification('Ошибка запуска детекции: ' + (data.error || 'Неизвестная ошибка'), 'error');
+        }
+    })
+    .catch(error => {
+        console.error('Error starting camera detection:', error);
+        showNotification('Ошибка при запуске детекции камеры', 'error');
+    });
+}
+
+function stopCameraDetection(cameraId) {
+    fetch(`/api/cameras/${cameraId}/stop`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        }
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            showNotification('Детекция камеры остановлена!', 'info');
+            updateDetectionButton(cameraId, false);
+        } else {
+            showNotification('Ошибка остановки детекции: ' + (data.error || 'Неизвестная ошибка'), 'error');
+        }
+    })
+    .catch(error => {
+        console.error('Error stopping camera detection:', error);
+        showNotification('Ошибка при остановке детекции камеры', 'error');
+    });
+}
+
+function updateDetectionButton(cameraId, isActive) {
+    const button = document.getElementById(`detection-btn-${cameraId}`);
+    const icon = button.querySelector('i');
+    
+    if (isActive) {
+        button.className = 'p-2 text-green-600 hover:text-green-700 rounded-full hover:bg-green-50';
+        icon.setAttribute('data-feather', 'eye-off');
+        button.title = 'Остановить детекцию';
+    } else {
+        button.className = 'p-2 text-secondary-400 hover:text-blue-600 rounded-full hover:bg-blue-50';
+        icon.setAttribute('data-feather', 'eye');
+        button.title = 'Запустить детекцию';
+    }
+    
+    feather.replace();
+}
+
+// Закрытие модального окна при клике вне его
+document.getElementById('add-camera-modal').addEventListener('click', function(e) {
+    if (e.target === this) {
+        closeModal();
+    }
+});
+
+document.getElementById('edit-camera-modal').addEventListener('click', function(e) {
+    if (e.target === this) {
+        closeEditModal();
+    }
+});
+</script>
+{% endblock %}

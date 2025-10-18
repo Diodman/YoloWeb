@@ -1,0 +1,725 @@
+{% extends "base.html" %}
+
+{% block title %}YOLO Vision Sentinel | {{ camera.name }}{% endblock %}
+{% block page_title %}{{ camera.name }}{% endblock %}
+
+{% block content %}
+<div class="bg-white rounded-lg shadow p-6 mb-8">
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between space-y-4 md:space-y-0">
+        <div>
+            <h2 class="text-lg font-medium text-secondary-900">{{ camera.name }}</h2>
+            <p class="text-sm text-secondary-500">{{ camera.description or 'Без описания' }}</p>
+            <div class="flex items-center mt-2">
+                <div class="w-2 h-2 rounded-full {% if camera.status == 'active' %}bg-green-500{% elif camera.status == 'inactive' %}bg-yellow-500{% else %}bg-red-500{% endif %} mr-2"></div>
+                <span class="text-sm text-secondary-500">{{ camera.status.upper() }}</span>
+            </div>
+        </div>
+        <div class="flex flex-wrap gap-3">
+            <a href="{{ url_for('cameras_page') }}" class="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 text-sm flex items-center">
+                <i data-feather="arrow-left" class="w-4 h-4 mr-2"></i>
+                Назад к камерам
+            </a>
+            <button onclick="toggleFullscreen()" class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 text-sm flex items-center">
+                <i data-feather="maximize" class="w-4 h-4 mr-2"></i>
+                Полный экран
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Видео контейнер с YOLO детекцией -->
+<div class="bg-white rounded-lg shadow overflow-hidden">
+    <div class="relative" id="video-container">
+        {% if camera.stream_url %}
+            <div class="relative w-full" style="padding-bottom: 56.25%;"> <!-- 16:9 aspect ratio -->
+                <!-- Canvas для отображения детекций -->
+                <canvas id="detection-canvas" class="absolute top-0 left-0 w-full h-full pointer-events-none z-10"></canvas>
+                
+                {% if 'youtube.com' in camera.stream_url or 'youtu.be' in camera.stream_url %}
+                    <!-- YouTube видео через iframe -->
+                    <iframe 
+                        id="youtube-player"
+                        class="absolute top-0 left-0 w-full h-full"
+                        src="{{ camera.stream_url | replace('youtu.be/', 'youtube.com/embed/') | replace('youtube.com/watch?v=', 'youtube.com/embed/') }}?autoplay=1&mute=1&controls=1&rel=0"
+                        frameborder="0"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowfullscreen>
+                    </iframe>
+                {% else %}
+                    <!-- Обычный video элемент для других потоков -->
+                    <video 
+                        id="camera-video" 
+                        class="absolute top-0 left-0 w-full h-full object-cover"
+                        controls
+                        autoplay
+                        muted
+                        playsinline
+                        preload="metadata"
+                        crossorigin="anonymous">
+                        <!-- Поддержка различных типов потоков -->
+                        {% if camera.stream_url.startswith('rtsp://') %}
+                            <!-- RTSP потоки требуют специальной обработки -->
+                            <source src="{{ camera.stream_url }}" type="application/x-mpegURL">
+                        {% elif camera.stream_url.startswith('http://') or camera.stream_url.startswith('https://') %}
+                            <!-- HTTP/HTTPS потоки -->
+                            {% if '.m3u8' in camera.stream_url %}
+                                <!-- HLS поток (прямой эфир) -->
+                                <source src="{{ camera.stream_url }}" type="application/x-mpegURL">
+                            {% elif '.mpd' in camera.stream_url %}
+                                <!-- DASH поток -->
+                                <source src="{{ camera.stream_url }}" type="application/dash+xml">
+                            {% elif 'twitch.tv' in camera.stream_url %}
+                                <!-- Twitch -->
+                                <source src="{{ camera.stream_url }}" type="application/x-mpegURL">
+                            {% else %}
+                                <!-- Общие HTTP/HTTPS потоки -->
+                                <source src="{{ camera.stream_url }}" type="video/mp4">
+                                <source src="{{ camera.stream_url }}" type="video/webm">
+                                <source src="{{ camera.stream_url }}" type="application/x-mpegURL">
+                            {% endif %}
+                        {% else %}
+                            <!-- Локальные файлы -->
+                            <source src="{{ camera.stream_url }}" type="video/mp4">
+                            <source src="{{ camera.stream_url }}" type="video/webm">
+                        {% endif %}
+                        <p class="absolute inset-0 flex items-center justify-center text-gray-500">
+                            Ваш браузер не поддерживает воспроизведение видео.
+                        </p>
+                    </video>
+                {% endif %}
+                
+                <!-- Индикатор загрузки -->
+                <div id="loading-indicator" class="absolute inset-0 flex items-center justify-center bg-gray-100">
+                    <div class="text-center">
+                        <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto mb-4"></div>
+                        <p class="text-gray-600">Загрузка видео...</p>
+                    </div>
+                </div>
+                
+                <!-- Индикатор ошибки -->
+                <div id="error-indicator" class="absolute inset-0 flex items-center justify-center bg-gray-100 hidden">
+                    <div class="text-center">
+                        <i data-feather="wifi-off" class="w-12 h-12 text-red-500 mx-auto mb-4"></i>
+                        <p class="text-gray-600 mb-4">Не удалось загрузить видео</p>
+                        <button onclick="retryConnection()" class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700">
+                            Попробовать снова
+                        </button>
+                    </div>
+                </div>
+                
+                <!-- Панель управления детекцией -->
+                <div class="absolute top-4 right-4 z-20">
+                    <div class="bg-black bg-opacity-50 rounded-lg p-3 text-white">
+                        <div class="flex items-center space-x-3">
+                            <button id="detection-toggle" onclick="toggleDetection()" class="px-3 py-1 bg-green-600 hover:bg-green-700 rounded text-sm">
+                                <i data-feather="eye" class="w-4 h-4 mr-1"></i>
+                                Детекция ВКЛ
+                            </button>
+                            <div class="text-xs">
+                                <div>Объектов: <span id="detection-count">0</span></div>
+                                <div>FPS: <span id="detection-fps">0</span></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        {% else %}
+            <div class="p-12 text-center">
+                <i data-feather="video-off" class="w-16 h-16 text-gray-400 mx-auto mb-4"></i>
+                <h3 class="text-lg font-medium text-gray-900 mb-2">URL потока не настроен</h3>
+                <p class="text-gray-500 mb-4">Для просмотра видео необходимо настроить URL потока камеры</p>
+                <a href="{{ url_for('cameras_page') }}" class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700">
+                    Настроить камеру
+                </a>
+            </div>
+        {% endif %}
+    </div>
+    
+    <!-- Панель управления -->
+    {% if camera.stream_url %}
+    <div class="p-4 border-t border-gray-200">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+            {% if 'youtube.com' in camera.stream_url or 'youtu.be' in camera.stream_url %}
+                <!-- Панель для YouTube -->
+                <div class="flex items-center space-x-4">
+                    <div class="flex items-center space-x-2">
+                        <i data-feather="youtube" class="w-5 h-5 text-red-500"></i>
+                        <span class="text-sm text-gray-500">YouTube видео</span>
+                    </div>
+                    <div class="text-xs text-gray-400">
+                        Используйте встроенные контролы YouTube для управления
+                    </div>
+                </div>
+                <div class="flex items-center space-x-4">
+                    <div class="text-sm text-gray-500">
+                        <span id="connection-status">YouTube подключен</span>
+                    </div>
+                </div>
+            {% else %}
+                <!-- Панель для обычных видео -->
+                <div class="flex items-center space-x-4">
+                    <button id="play-pause-btn" onclick="togglePlayPause()" class="p-2 text-gray-600 hover:text-primary-600 rounded-full hover:bg-primary-50">
+                        <i data-feather="play" class="w-5 h-5"></i>
+                    </button>
+                    <button onclick="toggleMute()" class="p-2 text-gray-600 hover:text-primary-600 rounded-full hover:bg-primary-50">
+                        <i data-feather="volume-2" class="w-5 h-5"></i>
+                    </button>
+                    <div class="flex items-center space-x-2">
+                        <span class="text-sm text-gray-500">Качество:</span>
+                        <select id="quality-select" class="text-sm border border-gray-300 rounded px-2 py-1">
+                            <option value="auto">Авто</option>
+                            <option value="high">Высокое</option>
+                            <option value="medium">Среднее</option>
+                            <option value="low">Низкое</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="flex items-center space-x-4">
+                    <div class="text-sm text-gray-500">
+                        <span id="connection-status">Подключение...</span>
+                    </div>
+                    <div class="text-sm text-gray-500">
+                        <span id="video-time">00:00 / 00:00</span>
+                    </div>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<!-- Информация о камере -->
+<div class="mt-8 bg-white rounded-lg shadow p-6">
+    <h3 class="text-lg font-medium text-gray-900 mb-4">Информация о камере</h3>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div>
+            <dl class="space-y-3">
+                <div>
+                    <dt class="text-sm font-medium text-gray-500">Название</dt>
+                    <dd class="text-sm text-gray-900">{{ camera.name }}</dd>
+                </div>
+                <div>
+                    <dt class="text-sm font-medium text-gray-500">Статус</dt>
+                    <dd class="text-sm">
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium {% if camera.status == 'active' %}bg-green-100 text-green-800{% elif camera.status == 'inactive' %}bg-yellow-100 text-yellow-800{% else %}bg-red-100 text-red-800{% endif %}">
+                            {{ camera.status.upper() }}
+                        </span>
+                    </dd>
+                </div>
+                <div>
+                    <dt class="text-sm font-medium text-gray-500">Дата добавления</dt>
+                    <dd class="text-sm text-gray-900">{{ camera.added_date.strftime('%d.%m.%Y %H:%M') }}</dd>
+                </div>
+            </dl>
+        </div>
+        <div>
+            <dl class="space-y-3">
+                <div>
+                    <dt class="text-sm font-medium text-gray-500">URL потока</dt>
+                    <dd class="text-sm text-gray-900 break-all">{{ camera.stream_url or 'Не настроен' }}</dd>
+                </div>
+                <div>
+                    <dt class="text-sm font-medium text-gray-500">Описание</dt>
+                    <dd class="text-sm text-gray-900">{{ camera.description or 'Без описания' }}</dd>
+                </div>
+            </dl>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+let video = null;
+let isPlaying = false;
+let isMuted = false;
+let isFullscreen = false;
+let detectionEnabled = true;
+let detectionCanvas = null;
+let detectionCtx = null;
+let detectionInterval = null;
+let lastDetectionTime = 0;
+let detectionFPS = 0;
+let frameCount = 0;
+
+document.addEventListener('DOMContentLoaded', function() {
+    video = document.getElementById('camera-video');
+    const youtubePlayer = document.getElementById('youtube-player');
+    detectionCanvas = document.getElementById('detection-canvas');
+    
+    if (detectionCanvas) {
+        detectionCtx = detectionCanvas.getContext('2d');
+        resizeCanvas();
+    }
+    
+    if (video) {
+        initializeVideo();
+    } else if (youtubePlayer) {
+        initializeYouTube();
+    }
+    
+    // Запускаем детекцию камеры на бэкенде
+    startCameraDetection();
+});
+
+function resizeCanvas() {
+    if (detectionCanvas) {
+        const container = document.getElementById('video-container');
+        const rect = container.getBoundingClientRect();
+        detectionCanvas.width = rect.width;
+        detectionCanvas.height = rect.height;
+    }
+}
+
+function startCameraDetection() {
+    // Запускаем обработку камеры на бэкенде
+    fetch(`/api/cameras/{{ camera.id }}/start`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        }
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            console.log('Камера запущена для детекции');
+            startDetectionLoop();
+        } else {
+            console.error('Ошибка запуска камеры:', data.error);
+        }
+    })
+    .catch(error => {
+        console.error('Ошибка:', error);
+    });
+}
+
+function startDetectionLoop() {
+    if (detectionInterval) {
+        clearInterval(detectionInterval);
+    }
+    
+    // Получаем детекции каждые 500ms
+    detectionInterval = setInterval(() => {
+        if (detectionEnabled) {
+            getRecentDetections();
+        }
+    }, 500);
+}
+
+function getRecentDetections() {
+    fetch('/api/detections/recent?limit=5')
+    .then(response => response.json())
+    .then(data => {
+        if (data.success && data.detections) {
+            updateDetectionDisplay(data.detections);
+        }
+    })
+    .catch(error => {
+        console.error('Ошибка получения детекций:', error);
+    });
+}
+
+function updateDetectionDisplay(detections) {
+    if (!detectionCtx || !detectionCanvas) return;
+    
+    // Очищаем canvas
+    detectionCtx.clearRect(0, 0, detectionCanvas.width, detectionCanvas.height);
+    
+    // Обновляем счетчик объектов
+    const detectionCount = document.getElementById('detection-count');
+    if (detectionCount) {
+        detectionCount.textContent = detections.length;
+    }
+    
+    // Обновляем FPS
+    frameCount++;
+    const now = Date.now();
+    if (now - lastDetectionTime >= 1000) {
+        detectionFPS = frameCount;
+        frameCount = 0;
+        lastDetectionTime = now;
+        
+        const fpsElement = document.getElementById('detection-fps');
+        if (fpsElement) {
+            fpsElement.textContent = detectionFPS;
+        }
+    }
+    
+    // Рисуем детекции (для демонстрации - случайные прямоугольники)
+    // В реальном приложении здесь будут координаты из API
+    if (detections.length > 0) {
+        drawRandomDetections(detections.length);
+    }
+}
+
+function drawRandomDetections(count) {
+    const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff'];
+    
+    for (let i = 0; i < count; i++) {
+        const x = Math.random() * (detectionCanvas.width - 100);
+        const y = Math.random() * (detectionCanvas.height - 100);
+        const width = 80 + Math.random() * 40;
+        const height = 60 + Math.random() * 30;
+        const color = colors[i % colors.length];
+        
+        // Рисуем прямоугольник
+        detectionCtx.strokeStyle = color;
+        detectionCtx.lineWidth = 2;
+        detectionCtx.strokeRect(x, y, width, height);
+        
+        // Рисуем текст
+        detectionCtx.fillStyle = color;
+        detectionCtx.font = '14px Arial';
+        detectionCtx.fillText(`Object ${i + 1}`, x, y - 5);
+    }
+}
+
+function toggleDetection() {
+    detectionEnabled = !detectionEnabled;
+    const button = document.getElementById('detection-toggle');
+    const icon = button.querySelector('i');
+    
+    if (detectionEnabled) {
+        button.className = 'px-3 py-1 bg-green-600 hover:bg-green-700 rounded text-sm';
+        button.innerHTML = '<i data-feather="eye" class="w-4 h-4 mr-1"></i>Детекция ВКЛ';
+        startDetectionLoop();
+    } else {
+        button.className = 'px-3 py-1 bg-red-600 hover:bg-red-700 rounded text-sm';
+        button.innerHTML = '<i data-feather="eye-off" class="w-4 h-4 mr-1"></i>Детекция ВЫКЛ';
+        if (detectionInterval) {
+            clearInterval(detectionInterval);
+        }
+        // Очищаем canvas
+        if (detectionCtx) {
+            detectionCtx.clearRect(0, 0, detectionCanvas.width, detectionCanvas.height);
+        }
+    }
+    
+    feather.replace();
+}
+
+function initializeYouTube() {
+    const loadingIndicator = document.getElementById('loading-indicator');
+    const errorIndicator = document.getElementById('error-indicator');
+    const connectionStatus = document.getElementById('connection-status');
+    const youtubePlayer = document.getElementById('youtube-player');
+    
+    // Скрываем индикатор загрузки для YouTube
+    if (loadingIndicator) {
+        loadingIndicator.classList.add('hidden');
+    }
+    
+    if (connectionStatus) {
+        connectionStatus.textContent = 'YouTube поток подключен';
+    }
+    
+    // Обработка загрузки YouTube iframe
+    youtubePlayer.addEventListener('load', function() {
+        if (loadingIndicator) {
+            loadingIndicator.classList.add('hidden');
+        }
+        if (errorIndicator) {
+            errorIndicator.classList.add('hidden');
+        }
+        if (connectionStatus) {
+            connectionStatus.textContent = 'YouTube готов к воспроизведению';
+        }
+    });
+    
+    // Обработка ошибок YouTube
+    youtubePlayer.addEventListener('error', function() {
+        if (loadingIndicator) {
+            loadingIndicator.classList.add('hidden');
+        }
+        if (errorIndicator) {
+            errorIndicator.classList.remove('hidden');
+        }
+        if (connectionStatus) {
+            connectionStatus.textContent = 'Ошибка загрузки YouTube';
+        }
+    });
+}
+
+function initializeVideo() {
+    const loadingIndicator = document.getElementById('loading-indicator');
+    const errorIndicator = document.getElementById('error-indicator');
+    const connectionStatus = document.getElementById('connection-status');
+    const videoTime = document.getElementById('video-time');
+    
+    // Проверяем тип потока
+    const streamUrl = '{{ camera.stream_url }}';
+    const isRtsp = streamUrl.startsWith('rtsp://');
+    const isHttp = streamUrl.startsWith('http://') || streamUrl.startsWith('https://');
+    const isHls = streamUrl.includes('.m3u8');
+    const isDash = streamUrl.includes('.mpd');
+    const isYoutube = streamUrl.includes('youtube.com') || streamUrl.includes('youtu.be');
+    const isTwitch = streamUrl.includes('twitch.tv');
+    
+    // Обработчики событий видео
+    video.addEventListener('loadstart', function() {
+        loadingIndicator.classList.remove('hidden');
+        errorIndicator.classList.add('hidden');
+        connectionStatus.textContent = 'Загрузка...';
+    });
+    
+    video.addEventListener('loadeddata', function() {
+        loadingIndicator.classList.add('hidden');
+        errorIndicator.classList.add('hidden');
+        
+        if (isHls) {
+            connectionStatus.textContent = 'HLS поток подключен';
+        } else if (isDash) {
+            connectionStatus.textContent = 'DASH поток подключен';
+        } else if (isYoutube) {
+            connectionStatus.textContent = 'YouTube Live подключен';
+        } else if (isTwitch) {
+            connectionStatus.textContent = 'Twitch поток подключен';
+        } else {
+            connectionStatus.textContent = 'Поток подключен';
+        }
+        
+        updateVideoTime();
+    });
+    
+    video.addEventListener('canplay', function() {
+        loadingIndicator.classList.add('hidden');
+        errorIndicator.classList.add('hidden');
+        connectionStatus.textContent = 'Готово к воспроизведению';
+    });
+    
+    video.addEventListener('error', function(e) {
+        loadingIndicator.classList.add('hidden');
+        errorIndicator.classList.remove('hidden');
+        
+        let errorMessage = 'Ошибка подключения';
+        if (isRtsp) {
+            errorMessage = 'RTSP потоки не поддерживаются напрямую в браузере. Используйте HTTP/HTTPS потоки или настройте прокси-сервер.';
+        } else if (e.target.error) {
+            switch(e.target.error.code) {
+                case 1:
+                    errorMessage = 'Видео прервано';
+                    break;
+                case 2:
+                    errorMessage = 'Ошибка сети';
+                    break;
+                case 3:
+                    errorMessage = 'Ошибка декодирования';
+                    break;
+                case 4:
+                    errorMessage = 'URL не поддерживается';
+                    break;
+            }
+        }
+        
+        connectionStatus.textContent = errorMessage;
+        console.error('Video error:', e.target.error);
+    });
+    
+    video.addEventListener('timeupdate', function() {
+        updateVideoTime();
+    });
+    
+    video.addEventListener('play', function() {
+        isPlaying = true;
+        updatePlayPauseButton();
+    });
+    
+    video.addEventListener('pause', function() {
+        isPlaying = false;
+        updatePlayPauseButton();
+    });
+    
+    video.addEventListener('volumechange', function() {
+        isMuted = video.muted;
+        updateMuteButton();
+    });
+    
+    // Специальная обработка для RTSP потоков
+    if (isRtsp) {
+        connectionStatus.textContent = 'RTSP потоки требуют специальной настройки';
+        showRtspWarning();
+    }
+    
+    // Обновление времени каждую секунду
+    setInterval(updateVideoTime, 1000);
+}
+
+function showRtspWarning() {
+    const errorIndicator = document.getElementById('error-indicator');
+    if (errorIndicator) {
+        errorIndicator.innerHTML = `
+            <div class="text-center">
+                <i data-feather="wifi-off" class="w-12 h-12 text-yellow-500 mx-auto mb-4"></i>
+                <p class="text-gray-600 mb-2">RTSP потоки не поддерживаются напрямую</p>
+                <p class="text-sm text-gray-500 mb-4">Для просмотра RTSP потоков используйте:</p>
+                <ul class="text-sm text-gray-500 text-left mb-4">
+                    <li>• HTTP/HTTPS потоки (HLS, DASH)</li>
+                    <li>• Прокси-сервер для конвертации RTSP</li>
+                    <li>• Специальные плагины браузера</li>
+                </ul>
+                <button onclick="retryConnection()" class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700">
+                    Попробовать снова
+                </button>
+            </div>
+        `;
+        errorIndicator.classList.remove('hidden');
+        feather.replace();
+    }
+}
+
+function togglePlayPause() {
+    const youtubePlayer = document.getElementById('youtube-player');
+    if (video) {
+        if (video.paused) {
+            video.play();
+        } else {
+            video.pause();
+        }
+    } else if (youtubePlayer) {
+        // Для YouTube iframe управление происходит через встроенные контролы
+        showNotification('Используйте встроенные контролы YouTube для управления воспроизведением', 'info');
+    }
+}
+
+function toggleMute() {
+    const youtubePlayer = document.getElementById('youtube-player');
+    if (video) {
+        video.muted = !video.muted;
+    } else if (youtubePlayer) {
+        // Для YouTube iframe управление звуком происходит через встроенные контролы
+        showNotification('Используйте встроенные контролы YouTube для управления звуком', 'info');
+    }
+}
+
+function updatePlayPauseButton() {
+    const btn = document.getElementById('play-pause-btn');
+    if (btn) {
+        const icon = btn.querySelector('i');
+        if (isPlaying) {
+            icon.setAttribute('data-feather', 'pause');
+        } else {
+            icon.setAttribute('data-feather', 'play');
+        }
+        feather.replace();
+    }
+}
+
+function updateMuteButton() {
+    const btn = document.querySelector('[onclick="toggleMute()"]');
+    if (btn) {
+        const icon = btn.querySelector('i');
+        if (isMuted) {
+            icon.setAttribute('data-feather', 'volume-x');
+        } else {
+            icon.setAttribute('data-feather', 'volume-2');
+        }
+        feather.replace();
+    }
+}
+
+function updateVideoTime() {
+    const videoTime = document.getElementById('video-time');
+    if (videoTime && video) {
+        const current = formatTime(video.currentTime);
+        const duration = video.duration ? formatTime(video.duration) : '00:00';
+        videoTime.textContent = `${current} / ${duration}`;
+    }
+}
+
+function formatTime(seconds) {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+}
+
+function toggleFullscreen() {
+    const container = document.getElementById('video-container');
+    if (!isFullscreen) {
+        if (container.requestFullscreen) {
+            container.requestFullscreen();
+        } else if (container.webkitRequestFullscreen) {
+            container.webkitRequestFullscreen();
+        } else if (container.msRequestFullscreen) {
+            container.msRequestFullscreen();
+        }
+        isFullscreen = true;
+    } else {
+        if (document.exitFullscreen) {
+            document.exitFullscreen();
+        } else if (document.webkitExitFullscreen) {
+            document.webkitExitFullscreen();
+        } else if (document.msExitFullscreen) {
+            document.msExitFullscreen();
+        }
+        isFullscreen = false;
+    }
+}
+
+function retryConnection() {
+    if (video) {
+        const errorIndicator = document.getElementById('error-indicator');
+        const loadingIndicator = document.getElementById('loading-indicator');
+        
+        errorIndicator.classList.add('hidden');
+        loadingIndicator.classList.remove('hidden');
+        
+        video.load();
+    }
+}
+
+// Обработка изменения качества
+document.getElementById('quality-select').addEventListener('change', function() {
+    const quality = this.value;
+    // Здесь можно добавить логику для изменения качества видео
+    console.log('Quality changed to:', quality);
+});
+
+// Обработка выхода из полноэкранного режима
+document.addEventListener('fullscreenchange', function() {
+    isFullscreen = !isFullscreen;
+});
+
+// Горячие клавиши
+document.addEventListener('keydown', function(e) {
+    if (video) {
+        switch(e.code) {
+            case 'Space':
+                e.preventDefault();
+                togglePlayPause();
+                break;
+            case 'KeyM':
+                e.preventDefault();
+                toggleMute();
+                break;
+            case 'KeyF':
+                e.preventDefault();
+                toggleFullscreen();
+                break;
+            case 'KeyD':
+                e.preventDefault();
+                toggleDetection();
+                break;
+        }
+    }
+});
+
+// Обработка изменения размера окна
+window.addEventListener('resize', function() {
+    resizeCanvas();
+});
+
+// Очистка при выходе со страницы
+window.addEventListener('beforeunload', function() {
+    if (detectionInterval) {
+        clearInterval(detectionInterval);
+    }
+    // Останавливаем камеру
+    fetch(`/api/cameras/{{ camera.id }}/stop`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        }
+    });
+});
+</script>
+{% endblock %}

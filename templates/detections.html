@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+
+{% block title %}YOLO Vision Sentinel | Обнаружения{% endblock %}
+{% block page_title %}Обнаружения объектов{% endblock %}
+
+{% block content %}
+<!-- Элементы управления -->
+<div class="bg-white rounded-lg shadow p-6 mb-8">
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between space-y-4 md:space-y-0">
+        <div>
+            <h2 class="text-lg font-medium text-secondary-900">История обнаружений</h2>
+            <p class="text-sm text-secondary-500">Просмотр и анализ обнаруженных объектов</p>
+        </div>
+        <div class="flex flex-wrap gap-3">
+            <select class="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 text-sm" id="object-type-filter">
+                <option value="all">Все типы объектов</option>
+                <option value="Person">Человек</option>
+                <option value="Vehicle">Транспорт</option>
+                <option value="Car">Автомобиль</option>
+                <option value="Truck">Грузовик</option>
+                <option value="Bicycle">Велосипед</option>
+            </select>
+            <select class="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 text-sm" id="camera-filter">
+                <option value="all">Все камеры</option>
+                {% set unique_cameras = [] %}
+                {% for detection in detections %}
+                    {% if detection.camera.name not in unique_cameras %}
+                        {% set _ = unique_cameras.append(detection.camera.name) %}
+                        <option value="{{ detection.camera.name }}">{{ detection.camera.name }}</option>
+                    {% endif %}
+                {% endfor %}
+            </select>
+            <button class="px-3 py-2 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 text-sm flex items-center" onclick="clearFilters()">
+                <i data-feather="x" class="w-4 h-4 mr-2"></i>
+                Сбросить
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Статистика обнаружений -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-sm font-medium text-secondary-600">Всего обнаружений</p>
+                <p class="text-3xl font-bold text-secondary-900 mt-2">{{ detection_stats.total_detections }}</p>
+            </div>
+            <div class="p-3 rounded-full bg-blue-50 text-blue-600">
+                <i data-feather="eye" class="w-6 h-6"></i>
+            </div>
+        </div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-sm font-medium text-secondary-600">Люди</p>
+                <p class="text-3xl font-bold text-secondary-900 mt-2">{{ detection_stats.people_count }}</p>
+            </div>
+            <div class="p-3 rounded-full bg-purple-50 text-purple-600">
+                <i data-feather="user" class="w-6 h-6"></i>
+            </div>
+        </div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-sm font-medium text-secondary-600">Транспорт</p>
+                <p class="text-3xl font-bold text-secondary-900 mt-2">{{ detection_stats.vehicles_count }}</p>
+            </div>
+            <div class="p-3 rounded-full bg-green-50 text-green-600">
+                <i data-feather="truck" class="w-6 h-6"></i>
+            </div>
+        </div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-sm font-medium text-secondary-600">Средняя уверенность</p>
+                <p class="text-3xl font-bold text-secondary-900 mt-2">{{ "%.0f"|format(detection_stats.avg_confidence) }}%</p>
+            </div>
+            <div class="p-3 rounded-full bg-yellow-50 text-yellow-600">
+                <i data-feather="bar-chart-2" class="w-6 h-6"></i>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Список обнаружений -->
+{% if detections %}
+<div class="bg-white rounded-lg shadow overflow-hidden">
+    <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-gray-200">
+            <thead class="bg-gray-50">
+                <tr>
+                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Объект</th>
+                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Камера</th>
+                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Время</th>
+                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Уверенность</th>
+                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Действия</th>
+                </tr>
+            </thead>
+            <tbody class="bg-white divide-y divide-gray-200" id="detections-table">
+                {% for detection in detections %}
+                <tr class="hover:bg-gray-50 detection-row" data-object-type="{{ detection.object_type }}" data-camera="{{ detection.camera.name }}">
+                    <td class="px-6 py-4 whitespace-nowrap">
+                        <div class="flex items-center">
+                            <div class="flex-shrink-0 h-10 w-10">
+                                {% if detection.image_url %}
+                                <img class="h-10 w-10 rounded-full" src="{{ detection.image_url }}" alt="Обнаружение">
+                                {% else %}
+                                <div class="h-10 w-10 rounded-full bg-gray-200 flex items-center justify-center">
+                                    <i data-feather="image" class="w-5 h-5 text-gray-400"></i>
+                                </div>
+                                {% endif %}
+                            </div>
+                            <div class="ml-4">
+                                <div class="text-sm font-medium text-gray-900">{{ detection.object_type }}</div>
+                                <div class="text-sm text-gray-500">{{ detection.camera.name }}</div>
+                            </div>
+                        </div>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap">
+                        <div class="text-sm text-gray-900">{{ detection.camera.name }}</div>
+                        <div class="text-sm text-gray-500">{{ detection.camera.description or 'Без описания' }}</div>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap">
+                        <div class="text-sm text-gray-900">{{ detection.timestamp.strftime('%d.%m.%Y %H:%M:%S') }}</div>
+                        <div class="text-sm text-gray-500">{{ detection.timestamp.strftime('%A') }}</div>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap">
+                        <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full {% if detection.confidence >= 90 %}bg-green-100 text-green-800{% elif detection.confidence >= 70 %}bg-yellow-100 text-yellow-800{% else %}bg-red-100 text-red-800{% endif %}">
+                            {{ "%.0f"|format(detection.confidence) }}%
+                        </span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        <div class="flex space-x-2">
+                            <button class="text-primary-600 hover:text-primary-900" onclick="viewDetection({{ detection.id }})">
+                                <i data-feather="eye" class="w-4 h-4"></i>
+                            </button>
+                            <button class="text-red-600 hover:text-red-900" onclick="deleteDetection({{ detection.id }})">
+                                <i data-feather="trash-2" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% else %}
+<div class="bg-white rounded-lg shadow p-8 text-center">
+    <i data-feather="alert-circle" class="w-16 h-16 text-gray-400 mx-auto mb-4"></i>
+    <h3 class="text-lg font-medium text-gray-900 mb-2">Обнаружений пока нет</h3>
+    <p class="text-gray-500">Когда система обнаружит объекты, они появятся здесь.</p>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+// Фильтрация по типу объекта
+document.getElementById('object-type-filter').addEventListener('change', function() {
+    applyFilters();
+});
+
+// Фильтрация по камере
+document.getElementById('camera-filter').addEventListener('change', function() {
+    applyFilters();
+});
+
+function applyFilters() {
+    const objectType = document.getElementById('object-type-filter').value;
+    const camera = document.getElementById('camera-filter').value;
+    const rows = document.querySelectorAll('.detection-row');
+    
+    rows.forEach(row => {
+        const rowObjectType = row.dataset.objectType;
+        const rowCamera = row.dataset.camera;
+        
+        const objectTypeMatch = objectType === 'all' || rowObjectType === objectType;
+        const cameraMatch = camera === 'all' || rowCamera === camera;
+        
+        if (objectTypeMatch && cameraMatch) {
+            row.style.display = '';
+        } else {
+            row.style.display = 'none';
+        }
+    });
+}
+
+function clearFilters() {
+    document.getElementById('object-type-filter').value = 'all';
+    document.getElementById('camera-filter').value = 'all';
+    const rows = document.querySelectorAll('.detection-row');
+    rows.forEach(row => {
+        row.style.display = '';
+    });
+}
+
+function viewDetection(detectionId) {
+    showNotification('Функция просмотра в разработке', 'info');
+}
+
+function deleteDetection(detectionId) {
+    if (confirm('Вы уверены, что хотите удалить это обнаружение?')) {
+        showNotification('Функция удаления в разработке', 'info');
+    }
+}
+</script>
+{% endblock %}
