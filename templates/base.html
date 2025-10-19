@@ -56,16 +56,16 @@
                 </div>
                 <div class="flex flex-col flex-grow px-4 py-4 overflow-y-auto">
                     <nav class="flex-1 space-y-2">
-                        <a href="{{ url_for('dashboard') }}" class="flex items-center px-2 py-3 text-sm font-medium rounded-md {% if request.endpoint == 'dashboard' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %} group">
-                            <i data-feather="activity" class="w-5 h-5 mr-3 {% if request.endpoint == 'dashboard' %}text-primary-200{% else %}text-gray-400 group-hover:text-gray-300{% endif %}"></i>
+                        <a href="{{ url_for('main.dashboard') }}" class="flex items-center px-2 py-3 text-sm font-medium rounded-md {% if request.endpoint == 'main.dashboard' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %} group">
+                            <i data-feather="activity" class="w-5 h-5 mr-3 {% if request.endpoint == 'main.dashboard' %}text-primary-200{% else %}text-gray-400 group-hover:text-gray-300{% endif %}"></i>
                             Панель управления
                         </a>
-                        <a href="{{ url_for('cameras_page') }}" class="flex items-center px-2 py-3 text-sm font-medium rounded-md {% if request.endpoint == 'cameras_page' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %} group">
-                            <i data-feather="video" class="w-5 h-5 mr-3 {% if request.endpoint == 'cameras_page' %}text-primary-200{% else %}text-gray-400 group-hover:text-gray-300{% endif %}"></i>
+                        <a href="{{ url_for('main.cameras_page') }}" class="flex items-center px-2 py-3 text-sm font-medium rounded-md {% if request.endpoint == 'main.cameras_page' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %} group">
+                            <i data-feather="video" class="w-5 h-5 mr-3 {% if request.endpoint == 'main.cameras_page' %}text-primary-200{% else %}text-gray-400 group-hover:text-gray-300{% endif %}"></i>
                             Камеры
                         </a>
-                        <a href="{{ url_for('detections_page') }}" class="flex items-center px-2 py-3 text-sm font-medium rounded-md {% if request.endpoint == 'detections_page' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %} group">
-                            <i data-feather="alert-circle" class="w-5 h-5 mr-3 {% if request.endpoint == 'detections_page' %}text-primary-200{% else %}text-gray-400 group-hover:text-gray-300{% endif %}"></i>
+                        <a href="{{ url_for('main.detections_page') }}" class="flex items-center px-2 py-3 text-sm font-medium rounded-md {% if request.endpoint == 'main.detections_page' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %} group">
+                            <i data-feather="alert-circle" class="w-5 h-5 mr-3 {% if request.endpoint == 'main.detections_page' %}text-primary-200{% else %}text-gray-400 group-hover:text-gray-300{% endif %}"></i>
                             Обнаружения
                         </a>
                     </nav>
@@ -81,7 +81,7 @@
                                 <p class="text-xs font-medium text-secondary-300">{{ current_user.email if current_user.is_authenticated else 'user@example.com' }}</p>
                             </div>
                         </div>
-                        <a href="{{ url_for('logout') }}" class="text-gray-300 hover:text-white">
+                        <a href="{{ url_for('auth.logout') }}" class="text-gray-300 hover:text-white">
                             <i data-feather="log-out" class="w-5 h-5"></i>
                         </a>
                     </div>
@@ -107,15 +107,15 @@
             <!-- Mobile menu -->
             <div class="md:hidden hidden bg-secondary-900 text-white" id="mobile-menu">
                 <div class="px-2 pt-2 pb-3 space-y-1">
-                    <a href="{{ url_for('dashboard') }}" class="flex items-center px-3 py-2 text-sm font-medium rounded-md {% if request.endpoint == 'dashboard' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %}">
+                    <a href="{{ url_for('main.dashboard') }}" class="flex items-center px-3 py-2 text-sm font-medium rounded-md {% if request.endpoint == 'main.dashboard' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %}">
                         <i data-feather="activity" class="w-5 h-5 mr-3"></i>
                         Панель управления
                     </a>
-                    <a href="{{ url_for('cameras_page') }}" class="flex items-center px-3 py-2 text-sm font-medium rounded-md {% if request.endpoint == 'cameras_page' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %}">
+                    <a href="{{ url_for('main.cameras_page') }}" class="flex items-center px-3 py-2 text-sm font-medium rounded-md {% if request.endpoint == 'main.cameras_page' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %}">
                         <i data-feather="video" class="w-5 h-5 mr-3"></i>
                         Камеры
                     </a>
-                    <a href="{{ url_for('detections_page') }}" class="flex items-center px-3 py-2 text-sm font-medium rounded-md {% if request.endpoint == 'detections_page' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %}">
+                    <a href="{{ url_for('main.detections_page') }}" class="flex items-center px-3 py-2 text-sm font-medium rounded-md {% if request.endpoint == 'main.detections_page' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %}">
                         <i data-feather="alert-circle" class="w-5 h-5 mr-3"></i>
                         Обнаружения
                     </a>
@@ -132,7 +132,7 @@
                         </div>
                         <span class="ml-2 text-sm font-medium text-gray-700">{{ current_user.username if current_user.is_authenticated else 'User' }}</span>
                     </div>
-                    <a href="{{ url_for('logout') }}" class="text-gray-500 hover:text-gray-700 focus:outline-none">
+                    <a href="{{ url_for('auth.logout') }}" class="text-gray-500 hover:text-gray-700 focus:outline-none">
                         <i data-feather="log-out" class="w-5 h-5"></i>
                     </a>
                 </div>

@@ -73,7 +73,7 @@
 <div class="mb-8">
     <div class="flex items-center justify-between mb-4">
         <h2 class="text-xl font-semibold text-secondary-900">Последние обнаружения</h2>
-        <a href="{{ url_for('detections_page') }}" class="text-primary-600 hover:text-primary-800 font-medium">Показать все</a>
+        <a href="{{ url_for('main.detections_page') }}" class="text-primary-600 hover:text-primary-800 font-medium">Показать все</a>
     </div>
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
         {% for detection in recent_detections %}

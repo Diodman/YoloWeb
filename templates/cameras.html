@@ -65,7 +65,7 @@
                 </div>
                 <div class="flex space-x-2">
                     {% if camera.stream_url %}
-                    <a href="{{ url_for('camera_view', camera_id=camera.id) }}" class="p-2 text-secondary-400 hover:text-green-600 rounded-full hover:bg-green-50" title="Просмотр камеры">
+                    <a href="{{ url_for('main.camera_view', camera_id=camera.id) }}" class="p-2 text-secondary-400 hover:text-green-600 rounded-full hover:bg-green-50" title="Просмотр камеры">
                         <i data-feather="play" class="w-4 h-4"></i>
                     </a>
                     <button class="p-2 text-secondary-400 hover:text-blue-600 rounded-full hover:bg-blue-50" onclick="toggleCameraDetection({{ camera.id }})" title="Управление детекцией" id="detection-btn-{{ camera.id }}">
