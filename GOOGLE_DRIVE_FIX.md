@@ -138,3 +138,4 @@ http://localhost:5000/cameras
 - **Сохраненные изображения**: http://localhost:5000/saved-images
 - **API скачивания**: `/api/saved-images/<id>/download`
 - **API просмотра**: `/api/saved-images/<id>/view`
+

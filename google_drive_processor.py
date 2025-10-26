@@ -289,3 +289,4 @@ class GoogleDriveProcessor:
 
 # Глобальный экземпляр процессора Google Drive
 google_drive_processor = GoogleDriveProcessor()
+
