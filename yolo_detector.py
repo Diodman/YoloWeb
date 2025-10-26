@@ -16,7 +16,7 @@ import threading
 import time
 
 class YOLODetector:
-    def __init__(self, model_path='model/model.pt', confidence_threshold=0.1):
+    def __init__(self, model_path='model/model.pt', confidence_threshold=0.25):
         """
         Инициализация YOLO детектора
         
@@ -52,18 +52,35 @@ class YOLODetector:
     def _load_model(self):
         """Загрузка YOLO модели"""
         try:
-            # Принудительно используем предобученную модель YOLOv8n
-            # так как пользовательская модель неправильно классифицирует людей
-            print("[INFO] Using pre-trained YOLOv8n model for better person detection")
-            self.model = YOLO('yolov8n.pt')
-            self.model_path = 'yolov8n.pt'
+            # Используем YOLOv8m для лучшей точности детекции людей
+            print("[INFO] Loading YOLOv8m model for improved person and vehicle detection")
+            
+            # Проверяем наличие локальной модели, если нет - загружаем предобученную
+            if os.path.exists('yolov8m.pt'):
+                self.model = YOLO('yolov8m.pt')
+                self.model_path = 'yolov8m.pt'
+            else:
+                # Автоматически загружаем предобученную модель YOLOv8m
+                self.model = YOLO('yolov8m.pt')
+                self.model_path = 'yolov8m.pt'
+            
             print(f"[OK] YOLO model loaded: {self.model_path}")
             print(f"[INFO] Device: {self.device}")
+            print(f"[INFO] Model classes: {len(self.class_names)}")
             
             self.is_initialized = True
         except Exception as e:
             print(f"[ERROR] Model loading error: {e}")
-            self.is_initialized = False
+            # Fallback на YOLOv8n если не удалось загрузить YOLOv8m
+            try:
+                print("[INFO] Fallback to YOLOv8n model")
+                self.model = YOLO('yolov8n.pt')
+                self.model_path = 'yolov8n.pt'
+                self.is_initialized = True
+                print(f"[OK] Fallback model loaded: {self.model_path}")
+            except Exception as e2:
+                print(f"[ERROR] Fallback model loading error: {e2}")
+                self.is_initialized = False
     
     def _generate_colors(self, num_classes):
         """Генерация случайных цветов для классов"""
@@ -148,19 +165,18 @@ class YOLODetector:
     def _preprocess_image(self, image):
         """Предварительная обработка изображения для улучшения детекции"""
         try:
-            # Увеличиваем контрастность
+            # Легкое улучшение контрастности без искажения деталей
             lab = cv2.cvtColor(image, cv2.COLOR_RGB2LAB)
             l, a, b = cv2.split(lab)
+            
+            # Более мягкое улучшение контрастности
             clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8,8))
             l = clahe.apply(l)
+            
             enhanced = cv2.merge([l, a, b])
             enhanced = cv2.cvtColor(enhanced, cv2.COLOR_LAB2RGB)
             
-            # Увеличиваем резкость
-            kernel = np.array([[-1,-1,-1], [-1,9,-1], [-1,-1,-1]])
-            sharpened = cv2.filter2D(enhanced, -1, kernel)
-            
-            return sharpened
+            return enhanced
         except Exception as e:
             print(f"[WARNING] Image preprocessing error: {e}")
             return image
@@ -250,6 +266,35 @@ class YOLODetector:
             'num_classes': len(self.class_names),
             'class_names': self.class_names[:10]  # Первые 10 классов для примера
         }
+    
+    def get_detection_stats(self, detections):
+        """Получение статистики обнаружений"""
+        stats = {
+            'total_detections': len(detections),
+            'people_count': 0,
+            'vehicles_count': 0,
+            'other_objects': 0,
+            'detection_types': {}
+        }
+        
+        vehicle_classes = ['car', 'truck', 'bus', 'motorcycle', 'bicycle', 'train', 'boat', 'airplane']
+        
+        for detection in detections:
+            class_name = detection['class_name'].lower()
+            
+            if class_name == 'person':
+                stats['people_count'] += 1
+            elif class_name in vehicle_classes:
+                stats['vehicles_count'] += 1
+            else:
+                stats['other_objects'] += 1
+            
+            # Подсчет по типам
+            if class_name not in stats['detection_types']:
+                stats['detection_types'][class_name] = 0
+            stats['detection_types'][class_name] += 1
+        
+        return stats
 
 # Глобальный экземпляр детектора
 yolo_detector = YOLODetector()

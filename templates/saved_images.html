@@ -1,0 +1,314 @@
+{% extends "base.html" %}
+
+{% block title %}Сохраненные изображения{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="row">
+        <div class="col-12">
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <h2><i class="fas fa-images"></i> Сохраненные изображения</h2>
+                <div class="btn-group" role="group">
+                    <button type="button" class="btn btn-outline-primary" onclick="refreshImages()">
+                        <i class="fas fa-sync-alt"></i> Обновить
+                    </button>
+                    <button type="button" class="btn btn-outline-danger" onclick="filterSuspicious()">
+                        <i class="fas fa-exclamation-triangle"></i> Только подозрительные
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Статистика -->
+    <div class="row mb-4">
+        <div class="col-md-3">
+            <div class="card bg-primary text-white">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between">
+                        <div>
+                            <h4>{{ stats.total_images }}</h4>
+                            <p class="mb-0">Всего изображений</p>
+                        </div>
+                        <div class="align-self-center">
+                            <i class="fas fa-images fa-2x"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card bg-warning text-white">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between">
+                        <div>
+                            <h4>{{ stats.suspicious_images }}</h4>
+                            <p class="mb-0">Подозрительных</p>
+                        </div>
+                        <div class="align-self-center">
+                            <i class="fas fa-exclamation-triangle fa-2x"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card bg-info text-white">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between">
+                        <div>
+                            <h4>{{ stats.total_people }}</h4>
+                            <p class="mb-0">Всего людей</p>
+                        </div>
+                        <div class="align-self-center">
+                            <i class="fas fa-users fa-2x"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card bg-warning text-white">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between">
+                        <div>
+                            <h4>{{ stats.total_vehicles }}</h4>
+                            <p class="mb-0">Всего машин</p>
+                        </div>
+                        <div class="align-self-center">
+                            <i class="fas fa-car fa-2x"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card bg-success text-white">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between">
+                        <div>
+                            <h4>{{ saved_images|length }}</h4>
+                            <p class="mb-0">Показано</p>
+                        </div>
+                        <div class="align-self-center">
+                            <i class="fas fa-eye fa-2x"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Фильтры -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-4">
+                            <label for="cameraFilter" class="form-label">Камера:</label>
+                            <select class="form-select" id="cameraFilter" onchange="filterImages()">
+                                <option value="">Все камеры</option>
+                                {% for camera in cameras %}
+                                <option value="{{ camera.id }}">{{ camera.name }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="suspiciousFilter" class="form-label">Тип:</label>
+                            <select class="form-select" id="suspiciousFilter" onchange="filterImages()">
+                                <option value="">Все изображения</option>
+                                <option value="suspicious">Только подозрительные</option>
+                                <option value="normal">Только обычные</option>
+                                <option value="people">С людьми</option>
+                                <option value="vehicles">С машинами</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="dateFilter" class="form-label">Дата:</label>
+                            <input type="date" class="form-control" id="dateFilter" onchange="filterImages()">
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Список изображений -->
+    <div class="row" id="imagesContainer">
+        {% for image in saved_images %}
+        <div class="col-md-4 col-lg-3 mb-4 image-card" 
+             data-camera="{{ image.camera.name }}" 
+             data-suspicious="{{ image.is_suspicious|lower }}"
+             data-date="{{ image.timestamp.strftime('%Y-%m-%d') }}"
+             data-people="{{ (image.person_count|int) > 0|lower }}"
+             data-vehicles="{{ (getattr(image, 'vehicle_count', 0)|int) > 0|lower }}">
+            <div class="card h-100">
+                <div class="position-relative">
+                    <img src="{{ url_for('static', filename='saved_images/' + image.image_path.split('/')[-1]) }}" 
+                         class="card-img-top" 
+                         alt="Saved Image"
+                         style="height: 200px; object-fit: cover;"
+                         onerror="this.src='{{ url_for('static', filename='images/placeholder.jpg') }}'">
+                    
+                    {% if image.is_suspicious %}
+                    <span class="badge bg-danger position-absolute top-0 end-0 m-2">
+                        <i class="fas fa-exclamation-triangle"></i> Подозрительное
+                    </span>
+                    {% endif %}
+                    
+                    <span class="badge bg-primary position-absolute top-0 start-0 m-2">
+                        <i class="fas fa-users"></i> {{ image.person_count }}
+                    </span>
+                    {% if (getattr(image, 'vehicle_count', 0)|int) > 0 %}
+                    <span class="badge bg-info position-absolute top-0 start-0 m-2" style="margin-top: 30px !important;">
+                        <i class="fas fa-car"></i> {{ getattr(image, 'vehicle_count', 0) }}
+                    </span>
+                    {% endif %}
+                </div>
+                
+                <div class="card-body">
+                    <h6 class="card-title">{{ image.camera.name }}</h6>
+                    <p class="card-text">
+                        <small class="text-muted">
+                            <i class="fas fa-clock"></i> {{ image.timestamp.strftime('%d.%m.%Y %H:%M') }}
+                        </small>
+                    </p>
+                    <p class="card-text">
+                        <small class="text-muted">
+                            <i class="fas fa-users"></i> {{ image.person_count }} человек
+                            {% if getattr(image, 'vehicle_count', 0) > 0 %}
+                            | <i class="fas fa-car"></i> {{ getattr(image, 'vehicle_count', 0) }} машин
+                            {% endif %}
+                        </small>
+                    </p>
+                </div>
+                
+                <div class="card-footer">
+                    <div class="btn-group w-100" role="group">
+                        <button type="button" class="btn btn-outline-primary btn-sm" 
+                                onclick="viewImage({{ image.id }})">
+                            <i class="fas fa-eye"></i> Просмотр
+                        </button>
+                        <button type="button" class="btn btn-outline-success btn-sm" 
+                                onclick="downloadImage({{ image.id }})">
+                            <i class="fas fa-download"></i> Скачать
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- Модальное окно для просмотра изображения -->
+    <div class="modal fade" id="imageModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Просмотр изображения</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body text-center">
+                    <img id="modalImage" src="" class="img-fluid" alt="Image">
+                    <div id="imageInfo" class="mt-3"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Закрыть</button>
+                    <button type="button" class="btn btn-primary" id="downloadBtn">Скачать</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+let currentImageId = null;
+
+function refreshImages() {
+    location.reload();
+}
+
+function filterSuspicious() {
+    document.getElementById('suspiciousFilter').value = 'suspicious';
+    filterImages();
+}
+
+function filterImages() {
+    const cameraFilter = document.getElementById('cameraFilter').value;
+    const suspiciousFilter = document.getElementById('suspiciousFilter').value;
+    const dateFilter = document.getElementById('dateFilter').value;
+    
+    const imageCards = document.querySelectorAll('.image-card');
+    
+    imageCards.forEach(card => {
+        let show = true;
+        
+        if (cameraFilter && !card.dataset.camera.toLowerCase().includes(cameraFilter.toLowerCase())) {
+            show = false;
+        }
+        
+        if (suspiciousFilter === 'suspicious' && card.dataset.suspicious !== 'true') {
+            show = false;
+        }
+        
+        if (suspiciousFilter === 'normal' && card.dataset.suspicious !== 'false') {
+            show = false;
+        }
+        
+        if (suspiciousFilter === 'people' && card.dataset.people !== 'true') {
+            show = false;
+        }
+        
+        if (suspiciousFilter === 'vehicles' && card.dataset.vehicles !== 'true') {
+            show = false;
+        }
+        
+        if (dateFilter && card.dataset.date !== dateFilter) {
+            show = false;
+        }
+        
+        card.style.display = show ? 'block' : 'none';
+    });
+}
+
+function viewImage(imageId) {
+    currentImageId = imageId;
+    
+    // Загружаем информацию об изображении
+    fetch(`/api/saved-images/${imageId}`)
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                const image = data.image;
+                document.getElementById('modalImage').src = `/static/saved_images/${image.image_path.split('/').pop()}`;
+                document.getElementById('imageInfo').innerHTML = `
+                    <h6>${image.camera_name}</h6>
+                    <p><strong>Дата:</strong> ${image.timestamp}</p>
+                    <p><strong>Количество людей:</strong> ${image.person_count}</p>
+                    <p><strong>Статус:</strong> ${image.is_suspicious ? 'Подозрительное' : 'Обычное'}</p>
+                `;
+                
+                const modal = new bootstrap.Modal(document.getElementById('imageModal'));
+                modal.show();
+            }
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            alert('Ошибка при загрузке изображения');
+        });
+}
+
+function downloadImage(imageId) {
+    window.open(`/api/saved-images/${imageId}/download`, '_blank');
+}
+
+// Обработчик для кнопки скачивания в модальном окне
+document.getElementById('downloadBtn').addEventListener('click', function() {
+    if (currentImageId) {
+        downloadImage(currentImageId);
+    }
+});
+</script>
+{% endblock %}
+

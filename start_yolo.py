@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""
+Запуск YOLO Vision Sentinel с автоматической YouTube детекцией
+"""
+
+import subprocess
+import time
+import sys
+import os
+
+def start_yolo_sentinel():
+    """Запуск YOLO Vision Sentinel"""
+    print("🚀 Запуск YOLO Vision Sentinel...")
+    print("=" * 50)
+    
+    try:
+        # Проверяем, что мы в правильной директории
+        if not os.path.exists('app.py'):
+            print("❌ Файл app.py не найден. Убедитесь, что вы в правильной директории.")
+            return
+        
+        # Запускаем приложение
+        print("📱 Запуск веб-приложения...")
+        print("🌐 Откройте браузер и перейдите по адресу: http://localhost:5000")
+        print("📺 YouTube детекция будет автоматически запущена")
+        print("=" * 50)
+        
+        # Запускаем Flask приложение
+        subprocess.run([sys.executable, 'app.py'])
+        
+    except KeyboardInterrupt:
+        print("\n🛑 Остановка приложения...")
+    except Exception as e:
+        print(f"❌ Ошибка при запуске: {e}")
+
+if __name__ == "__main__":
+    start_yolo_sentinel()

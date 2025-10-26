@@ -36,3 +36,37 @@ class Detection(db.Model):
     image_url = db.Column(db.String(200))
     camera_id = db.Column(db.Integer, db.ForeignKey('camera.id'), nullable=False)
     camera = db.relationship('Camera', backref='detections')
+    is_suspicious = db.Column(db.Boolean, default=False)
+    bbox_x1 = db.Column(db.Integer)
+    bbox_y1 = db.Column(db.Integer)
+    bbox_x2 = db.Column(db.Integer)
+    bbox_y2 = db.Column(db.Integer)
+
+class SavedImage(db.Model):
+    """Модель для сохранения фото с выделенными объектами каждые 5 минут"""
+    id = db.Column(db.Integer, primary_key=True)
+    camera_id = db.Column(db.Integer, db.ForeignKey('camera.id'), nullable=False)
+    camera = db.relationship('Camera', backref='saved_images')
+    image_path = db.Column(db.String(500), nullable=False)
+    timestamp = db.Column(db.DateTime, default=datetime.utcnow)
+    person_count = db.Column(db.Integer, default=0)
+    vehicle_count = db.Column(db.Integer, default=0)
+    total_objects = db.Column(db.Integer, default=0)
+    is_suspicious = db.Column(db.Boolean, default=False)
+    detection_ids = db.Column(db.Text)  # JSON строка с ID детекций
+    object_types = db.Column(db.Text)  # JSON строка с типами объектов
+
+class Alert(db.Model):
+    """Модель для предупреждений о подозрительных людях"""
+    id = db.Column(db.Integer, primary_key=True)
+    camera_id = db.Column(db.Integer, db.ForeignKey('camera.id'), nullable=False)
+    camera = db.relationship('Camera', backref='alerts')
+    detection_id = db.Column(db.Integer, db.ForeignKey('detection.id'), nullable=False)
+    detection = db.relationship('Detection', backref='alerts')
+    alert_type = db.Column(db.String(50), nullable=False)  # 'suspicious_person', 'unauthorized_access', etc.
+    message = db.Column(db.Text, nullable=False)
+    timestamp = db.Column(db.DateTime, default=datetime.utcnow)
+    is_resolved = db.Column(db.Boolean, default=False)
+    resolved_at = db.Column(db.DateTime)
+    resolved_by = db.Column(db.Integer, db.ForeignKey('user.id'))
+    resolved_user = db.relationship('User', backref='resolved_alerts')

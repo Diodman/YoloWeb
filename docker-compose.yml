@@ -1,0 +1,26 @@
+services:
+  yolo-sentinel:
+    build:
+      context: .
+      dockerfile: Dockerfile.minimal
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./static/saved_images:/app/static/saved_images
+      - ./instance:/app/instance
+    environment:
+      - FLASK_ENV=production
+      - HOST=0.0.0.0
+      - PORT=5000
+      - SAVED_IMAGES_DIR=static/saved_images
+      - MAX_SAVED_IMAGES=1000
+      - SAVE_INTERVAL=300
+      - YOLO_CONFIDENCE_THRESHOLD=0.5
+      - SUSPICIOUS_THRESHOLD=0.8
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:5000/')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s

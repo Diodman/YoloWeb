@@ -48,6 +48,14 @@ if __name__ == '__main__':
     app = create_app()
     init_database(app)
     
+    # Автоматический запуск YouTube детекции
+    try:
+        from auto_start_youtube_simple import auto_start_youtube_detection
+        auto_start_youtube_detection()
+        print("[OK] YouTube детекция автоматически запущена")
+    except Exception as e:
+        print(f"[WARNING] Не удалось запустить YouTube детекцию: {e}")
+    
     print("[START] Starting YOLO Vision Sentinel...")
     print("[INFO] YOLO object detection: ENABLED")
     print("[INFO] Dashboard: http://localhost:5000")

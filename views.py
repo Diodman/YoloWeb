@@ -1,6 +1,6 @@
 from flask import Blueprint, render_template, flash, redirect, url_for
 from flask_login import login_required, current_user
-from models import Camera, Detection, db
+from models import Camera, Detection, SavedImage, Alert, db
 from datetime import datetime
 
 main_bp = Blueprint('main', __name__)
@@ -75,3 +75,44 @@ def camera_view(camera_id):
         return redirect(url_for('main.cameras_page'))
     
     return render_template('camera_view.html', camera=camera)
+
+@main_bp.route('/saved-images')
+@login_required
+def saved_images_page():
+    """Страница просмотра сохраненных изображений"""
+    # Получаем сохраненные изображения пользователя
+    saved_images = SavedImage.query.join(Camera).filter(
+        Camera.user_id == current_user.id
+    ).order_by(SavedImage.timestamp.desc()).limit(50).all()
+    
+    # Статистика
+    stats = {
+        'total_images': len(saved_images),
+        'suspicious_images': len([img for img in saved_images if img.is_suspicious]),
+        'total_people': sum(int(img.person_count) for img in saved_images),
+        'total_vehicles': sum(int(getattr(img, 'vehicle_count', 0)) for img in saved_images)
+    }
+    
+    return render_template('saved_images.html', 
+                         saved_images=saved_images, 
+                         stats=stats)
+
+@main_bp.route('/alerts')
+@login_required
+def alerts_page():
+    """Страница предупреждений"""
+    # Получаем предупреждения пользователя
+    alerts = Alert.query.join(Camera).filter(
+        Camera.user_id == current_user.id
+    ).order_by(Alert.timestamp.desc()).limit(50).all()
+    
+    # Статистика
+    stats = {
+        'total_alerts': len(alerts),
+        'unresolved_alerts': len([alert for alert in alerts if not alert.is_resolved]),
+        'suspicious_person_alerts': len([alert for alert in alerts if alert.alert_type == 'suspicious_person'])
+    }
+    
+    return render_template('alerts.html', 
+                         alerts=alerts, 
+                         stats=stats)

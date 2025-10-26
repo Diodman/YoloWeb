@@ -1,0 +1,344 @@
+{% extends "base.html" %}
+
+{% block title %}Предупреждения{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="row">
+        <div class="col-12">
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <h2><i class="fas fa-exclamation-triangle"></i> Предупреждения</h2>
+                <div class="btn-group" role="group">
+                    <button type="button" class="btn btn-outline-primary" onclick="refreshAlerts()">
+                        <i class="fas fa-sync-alt"></i> Обновить
+                    </button>
+                    <button type="button" class="btn btn-outline-warning" onclick="filterUnresolved()">
+                        <i class="fas fa-clock"></i> Только нерешенные
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Статистика -->
+    <div class="row mb-4">
+        <div class="col-md-3">
+            <div class="card bg-primary text-white">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between">
+                        <div>
+                            <h4>{{ stats.total_alerts }}</h4>
+                            <p class="mb-0">Всего предупреждений</p>
+                        </div>
+                        <div class="align-self-center">
+                            <i class="fas fa-exclamation-triangle fa-2x"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card bg-warning text-white">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between">
+                        <div>
+                            <h4>{{ stats.unresolved_alerts }}</h4>
+                            <p class="mb-0">Нерешенных</p>
+                        </div>
+                        <div class="align-self-center">
+                            <i class="fas fa-clock fa-2x"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card bg-danger text-white">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between">
+                        <div>
+                            <h4>{{ stats.suspicious_person_alerts }}</h4>
+                            <p class="mb-0">Подозрительные люди</p>
+                        </div>
+                        <div class="align-self-center">
+                            <i class="fas fa-user-times fa-2x"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card bg-success text-white">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between">
+                        <div>
+                            <h4>{{ alerts|length }}</h4>
+                            <p class="mb-0">Показано</p>
+                        </div>
+                        <div class="align-self-center">
+                            <i class="fas fa-eye fa-2x"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Фильтры -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-3">
+                            <label for="cameraFilter" class="form-label">Камера:</label>
+                            <select class="form-select" id="cameraFilter" onchange="filterAlerts()">
+                                <option value="">Все камеры</option>
+                                {% for camera in cameras %}
+                                <option value="{{ camera.name }}">{{ camera.name }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label for="statusFilter" class="form-label">Статус:</label>
+                            <select class="form-select" id="statusFilter" onchange="filterAlerts()">
+                                <option value="">Все предупреждения</option>
+                                <option value="unresolved">Нерешенные</option>
+                                <option value="resolved">Решенные</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label for="typeFilter" class="form-label">Тип:</label>
+                            <select class="form-select" id="typeFilter" onchange="filterAlerts()">
+                                <option value="">Все типы</option>
+                                <option value="suspicious_person">Подозрительные люди</option>
+                                <option value="unauthorized_access">Несанкционированный доступ</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label for="dateFilter" class="form-label">Дата:</label>
+                            <input type="date" class="form-control" id="dateFilter" onchange="filterAlerts()">
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Список предупреждений -->
+    <div class="row" id="alertsContainer">
+        {% for alert in alerts %}
+        <div class="col-12 mb-3 alert-card" 
+             data-camera="{{ alert.camera.name }}" 
+             data-status="{{ alert.is_resolved|lower }}"
+             data-type="{{ alert.alert_type }}"
+             data-date="{{ alert.timestamp.strftime('%Y-%m-%d') }}">
+            <div class="card">
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-8">
+                            <div class="d-flex align-items-start">
+                                <div class="me-3">
+                                    {% if alert.alert_type == 'suspicious_person' %}
+                                        <i class="fas fa-user-times fa-2x text-danger"></i>
+                                    {% elif alert.alert_type == 'unauthorized_access' %}
+                                        <i class="fas fa-ban fa-2x text-warning"></i>
+                                    {% else %}
+                                        <i class="fas fa-exclamation-triangle fa-2x text-warning"></i>
+                                    {% endif %}
+                                </div>
+                                <div class="flex-grow-1">
+                                    <h5 class="card-title">
+                                        {{ alert.camera.name }}
+                                        {% if not alert.is_resolved %}
+                                            <span class="badge bg-danger ms-2">Новое</span>
+                                        {% else %}
+                                            <span class="badge bg-success ms-2">Решено</span>
+                                        {% endif %}
+                                    </h5>
+                                    <p class="card-text">{{ alert.message }}</p>
+                                    <p class="card-text">
+                                        <small class="text-muted">
+                                            <i class="fas fa-clock"></i> {{ alert.timestamp.strftime('%d.%m.%Y %H:%M:%S') }}
+                                            {% if alert.resolved_at %}
+                                                | <i class="fas fa-check"></i> Решено: {{ alert.resolved_at.strftime('%d.%m.%Y %H:%M:%S') }}
+                                            {% endif %}
+                                        </small>
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4 text-end">
+                            <div class="btn-group-vertical" role="group">
+                                {% if not alert.is_resolved %}
+                                <button type="button" class="btn btn-success btn-sm mb-2" 
+                                        onclick="resolveAlert({{ alert.id }})">
+                                    <i class="fas fa-check"></i> Решить
+                                </button>
+                                {% endif %}
+                                <button type="button" class="btn btn-primary btn-sm" 
+                                        onclick="viewAlertDetails({{ alert.id }})">
+                                    <i class="fas fa-eye"></i> Подробности
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- Модальное окно для деталей предупреждения -->
+    <div class="modal fade" id="alertModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Детали предупреждения</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body" id="alertDetails">
+                    <!-- Детали будут загружены через JavaScript -->
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Закрыть</button>
+                    <button type="button" class="btn btn-success" id="resolveBtn" style="display: none;">
+                        <i class="fas fa-check"></i> Решить
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+let currentAlertId = null;
+
+function refreshAlerts() {
+    location.reload();
+}
+
+function filterUnresolved() {
+    document.getElementById('statusFilter').value = 'unresolved';
+    filterAlerts();
+}
+
+function filterAlerts() {
+    const cameraFilter = document.getElementById('cameraFilter').value;
+    const statusFilter = document.getElementById('statusFilter').value;
+    const typeFilter = document.getElementById('typeFilter').value;
+    const dateFilter = document.getElementById('dateFilter').value;
+    
+    const alertCards = document.querySelectorAll('.alert-card');
+    
+    alertCards.forEach(card => {
+        let show = true;
+        
+        if (cameraFilter && !card.dataset.camera.toLowerCase().includes(cameraFilter.toLowerCase())) {
+            show = false;
+        }
+        
+        if (statusFilter === 'unresolved' && card.dataset.status !== 'false') {
+            show = false;
+        }
+        
+        if (statusFilter === 'resolved' && card.dataset.status !== 'true') {
+            show = false;
+        }
+        
+        if (typeFilter && card.dataset.type !== typeFilter) {
+            show = false;
+        }
+        
+        if (dateFilter && card.dataset.date !== dateFilter) {
+            show = false;
+        }
+        
+        card.style.display = show ? 'block' : 'none';
+    });
+}
+
+function resolveAlert(alertId) {
+    if (confirm('Отметить это предупреждение как решенное?')) {
+        fetch(`/api/alerts/${alertId}/resolve`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            }
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                alert('Предупреждение отмечено как решенное');
+                location.reload();
+            } else {
+                alert('Ошибка: ' + data.error);
+            }
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            alert('Ошибка при обновлении предупреждения');
+        });
+    }
+}
+
+function viewAlertDetails(alertId) {
+    currentAlertId = alertId;
+    
+    // Загружаем детали предупреждения
+    fetch(`/api/alerts/${alertId}`)
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                const alert = data.alert;
+                document.getElementById('alertDetails').innerHTML = `
+                    <div class="row">
+                        <div class="col-md-6">
+                            <h6>Информация о предупреждении</h6>
+                            <p><strong>Камера:</strong> ${alert.camera_name}</p>
+                            <p><strong>Тип:</strong> ${alert.alert_type}</p>
+                            <p><strong>Сообщение:</strong> ${alert.message}</p>
+                            <p><strong>Дата:</strong> ${alert.timestamp}</p>
+                            <p><strong>Статус:</strong> ${alert.is_resolved ? 'Решено' : 'Новое'}</p>
+                            ${alert.resolved_at ? `<p><strong>Решено:</strong> ${alert.resolved_at}</p>` : ''}
+                        </div>
+                        <div class="col-md-6">
+                            <h6>Связанные данные</h6>
+                            <p><strong>ID детекции:</strong> ${alert.detection_id}</p>
+                            <p><strong>Действия:</strong></p>
+                            <div class="btn-group" role="group">
+                                <button type="button" class="btn btn-outline-primary btn-sm" 
+                                        onclick="viewDetection(${alert.detection_id})">
+                                    <i class="fas fa-eye"></i> Просмотр детекции
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                
+                // Показываем кнопку решения только для нерешенных предупреждений
+                const resolveBtn = document.getElementById('resolveBtn');
+                if (!alert.is_resolved) {
+                    resolveBtn.style.display = 'inline-block';
+                    resolveBtn.onclick = () => resolveAlert(alertId);
+                } else {
+                    resolveBtn.style.display = 'none';
+                }
+                
+                const modal = new bootstrap.Modal(document.getElementById('alertModal'));
+                modal.show();
+            }
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            alert('Ошибка при загрузке деталей предупреждения');
+        });
+}
+
+function viewDetection(detectionId) {
+    // Переходим на страницу детекций с фильтром по ID
+    window.location.href = `/detections?detection_id=${detectionId}`;
+}
+</script>
+{% endblock %}
+

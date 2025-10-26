@@ -10,11 +10,13 @@ Flask-Login==0.6.3
 Flask-WTF==1.1.1
 WTForms==3.0.1
 requests==2.31.0
-ultralytics==8.0.196
+ultralytics==8.1.0
 opencv-python==4.8.1.78
 Pillow==10.0.1
 numpy==1.24.3
 torch==2.0.1
 torchvision==0.15.2
 yt-dlp==2023.10.13
+gunicorn==21.2.0
+email-validator==2.1.0
 

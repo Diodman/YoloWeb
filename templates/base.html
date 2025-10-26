@@ -68,6 +68,14 @@
                             <i data-feather="alert-circle" class="w-5 h-5 mr-3 {% if request.endpoint == 'main.detections_page' %}text-primary-200{% else %}text-gray-400 group-hover:text-gray-300{% endif %}"></i>
                             Обнаружения
                         </a>
+                        <a href="{{ url_for('main.saved_images_page') }}" class="flex items-center px-2 py-3 text-sm font-medium rounded-md {% if request.endpoint == 'main.saved_images_page' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %} group">
+                            <i data-feather="image" class="w-5 h-5 mr-3 {% if request.endpoint == 'main.saved_images_page' %}text-primary-200{% else %}text-gray-400 group-hover:text-gray-300{% endif %}"></i>
+                            Сохраненные фото
+                        </a>
+                        <a href="{{ url_for('main.alerts_page') }}" class="flex items-center px-2 py-3 text-sm font-medium rounded-md {% if request.endpoint == 'main.alerts_page' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %} group">
+                            <i data-feather="alert-triangle" class="w-5 h-5 mr-3 {% if request.endpoint == 'main.alerts_page' %}text-primary-200{% else %}text-gray-400 group-hover:text-gray-300{% endif %}"></i>
+                            Предупреждения
+                        </a>
                     </nav>
                 </div>
                 <div class="p-4 border-t border-secondary-700">
@@ -118,6 +126,14 @@
                     <a href="{{ url_for('main.detections_page') }}" class="flex items-center px-3 py-2 text-sm font-medium rounded-md {% if request.endpoint == 'main.detections_page' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %}">
                         <i data-feather="alert-circle" class="w-5 h-5 mr-3"></i>
                         Обнаружения
+                    </a>
+                    <a href="{{ url_for('main.saved_images_page') }}" class="flex items-center px-3 py-2 text-sm font-medium rounded-md {% if request.endpoint == 'main.saved_images_page' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %}">
+                        <i data-feather="image" class="w-5 h-5 mr-3"></i>
+                        Сохраненные фото
+                    </a>
+                    <a href="{{ url_for('main.alerts_page') }}" class="flex items-center px-3 py-2 text-sm font-medium rounded-md {% if request.endpoint == 'main.alerts_page' %}text-white bg-primary-700{% else %}text-gray-300 hover:text-white hover:bg-secondary-700{% endif %}">
+                        <i data-feather="alert-triangle" class="w-5 h-5 mr-3"></i>
+                        Предупреждения
                     </a>
                 </div>
             </div>

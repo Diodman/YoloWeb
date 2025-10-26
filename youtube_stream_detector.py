@@ -14,7 +14,8 @@ from PIL import Image
 import re
 import subprocess
 import os
-from yolo_detector import yolo_detector
+import json
+from hybrid_detector import hybrid_detector
 
 class YouTubeStreamDetector:
     def __init__(self):
@@ -93,10 +94,17 @@ class YouTubeStreamDetector:
                 print(f"[ERROR] Cannot get stream URL for video {video_id}")
                 return False
             
+            # Получаем контекст приложения для передачи в поток (если доступен)
+            try:
+                from flask import current_app
+                app_context = current_app._get_current_object()
+            except:
+                app_context = None
+            
             # Создаем поток для обработки YouTube
             thread = threading.Thread(
                 target=self._process_youtube_stream,
-                args=(camera_id, stream_url, video_id, user_id, db, Detection),
+                args=(camera_id, stream_url, video_id, user_id, db, Detection, app_context),
                 daemon=True
             )
             
@@ -108,7 +116,10 @@ class YouTubeStreamDetector:
                 'status': 'starting',
                 'last_detection': None,
                 'frame_count': 0,
-                'detection_count': 0
+                'detection_count': 0,
+                'db': db,  # Сохраняем ссылки на БД
+                'Detection': Detection,
+                'app_context': app_context
             }
             
             self.stream_threads[camera_id] = thread
@@ -131,11 +142,12 @@ class YouTubeStreamDetector:
             return True
         return False
     
-    def _process_youtube_stream(self, camera_id, stream_url, video_id, user_id, db=None, Detection=None):
+    def _process_youtube_stream(self, camera_id, stream_url, video_id, user_id, db=None, Detection=None, app_context=None):
         """Основной цикл обработки YouTube стрима"""
         cap = None
         frame_count = 0
         detection_count = 0
+        consecutive_failures = 0
         
         try:
             # Открываем видеопоток
@@ -145,9 +157,11 @@ class YouTubeStreamDetector:
                 self.active_streams[camera_id]['status'] = 'error'
                 return
             
-            # Настраиваем параметры камеры
+            # Настраиваем параметры камеры для лучшей производительности
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # Минимальный буфер
             cap.set(cv2.CAP_PROP_FPS, 30)  # 30 FPS
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)  # Устанавливаем разрешение
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
             
             self.active_streams[camera_id]['status'] = 'active'
             print(f"[OK] YouTube stream {camera_id} active")
@@ -156,23 +170,41 @@ class YouTubeStreamDetector:
                 try:
                     ret, frame = cap.read()
                     if not ret:
-                        print(f"[WARNING] Cannot get frame from YouTube stream {camera_id}")
-                        time.sleep(1)
+                        consecutive_failures += 1
+                        print(f"[WARNING] Cannot get frame from YouTube stream {camera_id} (failures: {consecutive_failures})")
+                        
+                        if consecutive_failures > 10:
+                            print(f"[ERROR] Too many consecutive failures for YouTube stream {camera_id}")
+                            break
+                        
+                        time.sleep(2)
                         continue
                     
+                    # Сбрасываем счетчик неудач при успешном чтении
+                    consecutive_failures = 0
                     frame_count += 1
                     self.active_streams[camera_id]['frame_count'] = frame_count
                     
-                    # Выполняем детекцию каждые N кадров
-                    if frame_count % self.detection_interval == 0:
-                        detections = self._process_frame_detection(camera_id, frame, user_id, db, Detection)
+                    # Выполняем детекцию каждые N кадров (уменьшили интервал для более частой детекции)
+                    if frame_count % max(1, self.detection_interval // 2) == 0:
+                        # Используем контекст приложения для работы с БД
+                        if app_context:
+                            with app_context.app_context():
+                                detections = self._process_frame_detection(camera_id, frame, user_id, db, Detection)
+                        else:
+                            detections = self._process_frame_detection(camera_id, frame, user_id, db, Detection)
+                        
                         if detections:
                             detection_count += len(detections)
                             self.active_streams[camera_id]['detection_count'] = detection_count
                             print(f"[INFO] YouTube {camera_id}: detected {len(detections)} objects (total: {detection_count})")
+                        else:
+                            # Логируем когда не найдено объектов для отладки
+                            if frame_count % 30 == 0:  # Каждые 30 кадров
+                                print(f"[DEBUG] YouTube {camera_id}: no objects detected in frame {frame_count}")
                     
                     # Небольшая задержка для стабильности
-                    time.sleep(0.1)
+                    time.sleep(0.05)  # Уменьшили задержку для более быстрой обработки
                     
                 except Exception as e:
                     print(f"[ERROR] YouTube processing error {camera_id}: {e}")
@@ -198,29 +230,62 @@ class YouTubeStreamDetector:
         """Обработка детекции объектов на кадре"""
         try:
             # Выполняем детекцию
-            annotated_frame, detections = yolo_detector.detect_objects(frame)
+            annotated_frame, detections = hybrid_detector.detect_objects(frame)
             
             if detections:
-                # Фильтруем только людей и машины
+                # Фильтруем только людей и машины с более низким порогом для людей
                 filtered_detections = []
                 for detection in detections:
-                    if detection['class_name'] in ['person', 'car', 'truck', 'bus', 'motorcycle', 'bicycle']:
+                    class_name = detection['class_name'].lower()
+                    confidence = float(detection['confidence'])  # Убеждаемся, что это число
+                    
+                    # Для людей используем более низкий порог уверенности
+                    if class_name == 'person' and confidence >= 0.15:
+                        filtered_detections.append(detection)
+                    # Для транспорта используем стандартный порог
+                    elif class_name in ['car', 'truck', 'bus', 'motorcycle', 'bicycle'] and confidence >= 0.25:
                         filtered_detections.append(detection)
                 
                 if filtered_detections:
                     # Сохраняем детекции в базу данных (если доступны)
+                    stream_info = self.active_streams.get(camera_id, {})
+                    db = stream_info.get('db')
+                    Detection = stream_info.get('Detection')
+                    
                     if db and Detection:
-                        self._save_detections(camera_id, filtered_detections, user_id, frame, db, Detection)
+                        try:
+                            self._save_detections(camera_id, filtered_detections, user_id, frame, db, Detection)
+                        except Exception as e:
+                            print(f"[WARNING] Cannot save detections to database: {e}")
+                            # Продолжаем работу без сохранения в БД
                     
                     # Обновляем информацию о последней детекции
                     self.active_streams[camera_id]['last_detection'] = {
                         'timestamp': datetime.now(),
                         'count': len(filtered_detections),
-                        'objects': [d['class_name'] for d in filtered_detections]
+                        'objects': [d['class_name'] for d in filtered_detections],
+                        'confidences': [d['confidence'] for d in filtered_detections]
                     }
                     
-                    print(f"[INFO] YouTube {camera_id}: found {len(filtered_detections)} relevant objects")
+                    # Обновляем счетчик детекций
+                    self.active_streams[camera_id]['detection_count'] = self.active_streams[camera_id].get('detection_count', 0) + len(filtered_detections)
+                    
+                    # Проверяем, нужно ли сохранить изображение (каждые 5 минут)
+                    self._check_and_save_image(camera_id, frame, filtered_detections, user_id)
+                    
+                    print(f"[INFO] YouTube {camera_id}: found {len(filtered_detections)} relevant objects: {[d['class_name'] for d in filtered_detections]}")
                     return filtered_detections
+                else:
+                    print(f"[DEBUG] YouTube {camera_id}: detected {len(detections)} objects but none passed filtering")
+            else:
+                # Логируем для отладки
+                if hasattr(self, '_debug_counter'):
+                    self._debug_counter += 1
+                else:
+                    self._debug_counter = 1
+                
+                if self._debug_counter % 50 == 0:  # Каждые 50 попыток
+                    print(f"[DEBUG] YouTube {camera_id}: no detections in {self._debug_counter} attempts")
             
             return []
         
@@ -231,26 +296,105 @@ class YouTubeStreamDetector:
     def _save_detections(self, camera_id, detections, user_id, frame, db, Detection):
         """Сохранение детекций в базу данных"""
         try:
-            # Конвертируем кадр в base64 для сохранения
-            frame_base64 = yolo_detector.image_to_base64(frame)
+            from flask import current_app
             
-            for detection in detections:
-                # Создаем запись детекции
-                detection_record = Detection(
-                    object_type=detection['class_name'],
-                    confidence=detection['confidence'],
-                    timestamp=detection['timestamp'],
-                    image_url=frame_base64,
-                    camera_id=camera_id
-                )
+            # Используем контекст приложения
+            with current_app.app_context():
+                # Конвертируем кадр в base64 для сохранения
+                frame_base64 = hybrid_detector.image_to_base64(frame)
                 
-                db.session.add(detection_record)
-            
-            db.session.commit()
+                for detection in detections:
+                    # Создаем запись детекции
+                    detection_record = Detection(
+                        object_type=detection['class_name'],
+                        confidence=detection['confidence'],
+                        timestamp=detection['timestamp'],
+                        image_url=frame_base64,
+                        camera_id=camera_id,
+                        bbox_x1=detection.get('bbox', [0,0,0,0])[0],
+                        bbox_y1=detection.get('bbox', [0,0,0,0])[1],
+                        bbox_x2=detection.get('bbox', [0,0,0,0])[2],
+                        bbox_y2=detection.get('bbox', [0,0,0,0])[3],
+                        is_suspicious=detection.get('is_suspicious', False)
+                    )
+                    
+                    db.session.add(detection_record)
+                
+                db.session.commit()
+                print(f"[INFO] Saved {len(detections)} detections for camera {camera_id}")
             
         except Exception as e:
             print(f"[ERROR] YouTube detection save error: {e}")
-            db.session.rollback()
+    def _check_and_save_image(self, camera_id, frame, detections, user_id):
+        """Проверка и сохранение изображения каждые 5 минут"""
+        current_time = datetime.now()
+        last_save = self.active_streams[camera_id].get('last_save_time')
+        
+        # Проверяем, прошло ли 5 минут с последнего сохранения
+        if last_save is None or (current_time - last_save).total_seconds() >= 300:  # 5 минут
+            if detections:
+                self._save_image_with_detections(camera_id, frame, detections, user_id)
+                self.active_streams[camera_id]['last_save_time'] = current_time
+    
+    def _save_image_with_detections(self, camera_id, frame, detections, user_id):
+        """Сохранение изображения с выделенными объектами"""
+        try:
+            from flask import current_app
+            from models import SavedImage
+            
+            # Используем контекст приложения
+            with current_app.app_context():
+                # Создаем папку для сохранения изображений
+                images_dir = 'static/saved_images'
+                os.makedirs(images_dir, exist_ok=True)
+                
+                # Генерируем имя файла
+                timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+                filename = f"youtube_camera_{camera_id}_{timestamp}.jpg"
+                filepath = os.path.join(images_dir, filename)
+                
+                # Сохраняем изображение
+                cv2.imwrite(filepath, frame)
+                
+                # Подсчитываем объекты
+                person_count = sum(1 for d in detections if d['class_name'] == 'person')
+                vehicle_count = sum(1 for d in detections if d['class_name'] in ['car', 'truck', 'bus', 'motorcycle', 'bicycle'])
+                total_objects = len(detections)
+                
+                # Проверяем на подозрительность
+                is_suspicious = any(float(d['confidence']) > 0.8 for d in detections)
+                
+                # Создаем запись в базе данных
+                saved_image = SavedImage(
+                    camera_id=camera_id,
+                    image_path=filepath,
+                    timestamp=datetime.now(),
+                    person_count=person_count,
+                    vehicle_count=vehicle_count,
+                    total_objects=total_objects,
+                    is_suspicious=is_suspicious,
+                    detection_ids=json.dumps([d.get('id', 0) for d in detections]),
+                    object_types=json.dumps([d['class_name'] for d in detections])
+                )
+                
+                # Получаем ссылки на БД из активного стрима
+                stream_info = self.active_streams.get(camera_id, {})
+                db = stream_info.get('db')
+                
+                if db:
+                    db.session.add(saved_image)
+                    db.session.commit()
+                    print(f"[INFO] Saved image for YouTube camera {camera_id}: {filename}")
+                else:
+                    print(f"[WARNING] Cannot save image to database - no DB context")
+                
+        except Exception as e:
+            print(f"[ERROR] YouTube image save error: {e}")
+            try:
+                if 'db' in locals():
+                    db.session.rollback()
+            except:
+                pass
     
     def get_stream_status(self, camera_id):
         """Получение статуса YouTube стрима"""
