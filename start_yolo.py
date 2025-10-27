@@ -15,8 +15,8 @@ def start_yolo_sentinel():
     
     try:
         # Проверяем, что мы в правильной директории
-        if not os.path.exists('app.py'):
-            print("❌ Файл app.py не найден. Убедитесь, что вы в правильной директории.")
+        if not os.path.exists('run.py'):
+            print("❌ Файл run.py не найден. Убедитесь, что вы в правильной директории.")
             return
         
         # Запускаем приложение
@@ -26,7 +26,7 @@ def start_yolo_sentinel():
         print("=" * 50)
         
         # Запускаем Flask приложение
-        subprocess.run([sys.executable, 'app.py'])
+        subprocess.run([sys.executable, 'run.py'])
         
     except KeyboardInterrupt:
         print("\n🛑 Остановка приложения...")

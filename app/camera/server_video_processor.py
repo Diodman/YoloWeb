@@ -1,0 +1,467 @@
+"""
+Серверный модуль для обработки видео с YOLO
+Обрабатывает видеопотоки, сохраняет фото каждые 5 минут и создает предупреждения
+"""
+
+import cv2
+import numpy as np
+from ultralytics import YOLO
+import torch
+from datetime import datetime, timedelta
+import os
+import json
+import threading
+import time
+from PIL import Image
+import base64
+from io import BytesIO
+from app.models import db, Detection, SavedImage, Alert, Camera
+from app.detector.yolo_detector import YOLODetector
+
+class ServerVideoProcessor:
+    def __init__(self, model_path='yolov8s.pt', confidence_threshold=0.5):
+        """
+        Инициализация серверного процессора видео
+        
+        Args:
+            model_path (str): Путь к YOLO модели
+            confidence_threshold (float): Порог уверенности для детекции
+        """
+        self.model_path = model_path
+        self.confidence_threshold = confidence_threshold
+        self.model = None
+        self.device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        self.is_initialized = False
+        
+        # Словарь для хранения активных потоков
+        self.active_streams = {}
+        self.last_save_times = {}  # Время последнего сохранения для каждой камеры
+        
+        # Статистика обнаружений для каждой камеры
+        self.detection_stats = {}
+        
+        # Настройки сохранения
+        self.save_interval = 300  # 5 минут в секундах
+        self.suspicious_threshold = 0.8  # Порог для подозрительных детекций
+        
+        # Создаем папку для сохранения изображений
+        self.images_dir = 'static/saved_images'
+        os.makedirs(self.images_dir, exist_ok=True)
+        
+        self._load_model()
+    
+    def _load_model(self):
+        """Загрузка YOLO модели"""
+        try:
+            print("[INFO] Loading YOLOv8s model for server processing...")
+            
+            # Используем YOLOv8s для лучшего определения
+            if os.path.exists('yolov8s.pt'):
+                self.model = YOLO('yolov8s.pt')
+                self.model_path = 'yolov8s.pt'
+            else:
+                self.model = YOLO('yolov8s.pt')
+                self.model_path = 'yolov8s.pt'
+            
+            print(f"[OK] YOLO model loaded: {self.model_path}")
+            print(f"[INFO] Device: {self.device}")
+            self.is_initialized = True
+        except Exception as e:
+            print(f"[ERROR] Model loading error: {e}")
+            # Fallback на YOLOv8n
+            try:
+                print("[INFO] Fallback to YOLOv8n model")
+                self.model = YOLO('yolov8n.pt')
+                self.model_path = 'yolov8n.pt'
+                self.is_initialized = True
+                print(f"[OK] Fallback model loaded: {self.model_path}")
+            except Exception as e2:
+                print(f"[ERROR] Fallback model loading error: {e2}")
+                self.is_initialized = False
+    
+    def start_video_processing(self, camera_id, camera_url, user_id):
+        """
+        Запуск обработки видеопотока
+        
+        Args:
+            camera_id (int): ID камеры
+            camera_url (str): URL видеопотока
+            user_id (int): ID пользователя
+        """
+        if not self.is_initialized:
+            print("[ERROR] YOLO model not initialized")
+            return False
+        
+        if camera_id in self.active_streams:
+            print(f"[WARNING] Camera {camera_id} is already processing")
+            return False
+        
+        # Запускаем обработку в отдельном потоке
+        thread = threading.Thread(
+            target=self._process_video_stream,
+            args=(camera_id, camera_url, user_id),
+            daemon=True
+        )
+        thread.start()
+        
+        self.active_streams[camera_id] = {
+            'thread': thread,
+            'status': 'running',
+            'start_time': datetime.now(),
+            'detection_count': 0,
+            'last_detection': None
+        }
+        
+        # Инициализируем статистику для камеры
+        self.detection_stats[camera_id] = {
+            'total_detections': 0,
+            'people_count': 0,
+            'vehicles_count': 0,
+            'other_objects': 0,
+            'detection_types': {},
+            'last_update': datetime.now()
+        }
+        
+        print(f"[INFO] Started video processing for camera {camera_id}")
+        return True
+    
+    def stop_video_processing(self, camera_id):
+        """Остановка обработки видеопотока"""
+        if camera_id in self.active_streams:
+            self.active_streams[camera_id]['status'] = 'stopping'
+            print(f"[INFO] Stopping video processing for camera {camera_id}")
+            return True
+        return False
+    
+    def _process_video_stream(self, camera_id, camera_url, user_id):
+        """Основной цикл обработки видеопотока"""
+        cap = None
+        try:
+            # Проверяем тип URL
+            is_google_drive = 'drive.google.com' in camera_url or 'docs.google.com' in camera_url
+            is_youtube = 'youtube.com' in camera_url or 'youtu.be' in camera_url
+            
+            if is_google_drive:
+                # Для Google Drive используем специальный процессор
+                from google_drive_processor import google_drive_processor
+                google_drive_processor.start_google_drive_detection(camera_id, camera_url, user_id, db, Detection)
+                return
+            elif is_youtube:
+                # Для YouTube используем специальный процессор
+                from youtube_processor import youtube_processor
+                youtube_processor.start_youtube_detection(camera_id, camera_url, user_id, db, Detection)
+                return
+            
+            # Открываем обычный видеопоток
+            if isinstance(camera_url, int) or camera_url.isdigit():
+                cap = cv2.VideoCapture(int(camera_url))
+            else:
+                cap = cv2.VideoCapture(camera_url)
+            
+            if not cap.isOpened():
+                print(f"[ERROR] Cannot open video stream: {camera_url}")
+                return
+            
+            print(f"[INFO] Video stream opened for camera {camera_id}")
+            frame_count = 0
+            
+            while self.active_streams.get(camera_id, {}).get('status') == 'running':
+                ret, frame = cap.read()
+                if not ret:
+                    print(f"[WARNING] Cannot read frame from camera {camera_id}")
+                    time.sleep(1)
+                    continue
+                
+                frame_count += 1
+                
+                # Обрабатываем каждый 10-й кадр для оптимизации
+                if frame_count % 10 == 0:
+                    self._process_frame(camera_id, frame, user_id)
+                
+                # Небольшая задержка для снижения нагрузки
+                time.sleep(0.1)
+        
+        except Exception as e:
+            print(f"[ERROR] Video processing error for camera {camera_id}: {e}")
+        finally:
+            if cap:
+                cap.release()
+            if camera_id in self.active_streams:
+                del self.active_streams[camera_id]
+            print(f"[INFO] Video processing stopped for camera {camera_id}")
+    
+    def _process_frame(self, camera_id, frame, user_id):
+        """Обработка отдельного кадра"""
+        try:
+            # Выполняем детекцию
+            results = self.model(frame, conf=self.confidence_threshold)
+            
+            if results and len(results) > 0:
+                result = results[0]
+                
+                if result.boxes is not None:
+                    boxes = result.boxes.xyxy.cpu().numpy()
+                    confidences = result.boxes.conf.cpu().numpy()
+                    class_ids = result.boxes.cls.cpu().numpy().astype(int)
+                    
+                    detections = []
+                    person_detections = []
+                    vehicle_classes = ['car', 'truck', 'bus', 'motorcycle', 'bicycle', 'train', 'boat', 'airplane']
+                    
+                    for i, (box, conf, class_id) in enumerate(zip(boxes, confidences, class_ids)):
+                        if conf >= self.confidence_threshold:
+                            x1, y1, x2, y2 = box.astype(int)
+                            class_name = self._get_class_name(class_id)
+                            
+                            # Сохраняем детекцию в базу данных
+                            detection = Detection(
+                                object_type=class_name,
+                                confidence=float(conf),
+                                camera_id=camera_id,
+                                bbox_x1=int(x1),
+                                bbox_y1=int(y1),
+                                bbox_x2=int(x2),
+                                bbox_y2=int(y2),
+                                is_suspicious=conf >= self.suspicious_threshold
+                            )
+                            
+                            db.session.add(detection)
+                            db.session.commit()
+                            
+                            detections.append(detection)
+                            
+                            # Обновляем статистику
+                            self._update_detection_stats(camera_id, class_name)
+                            
+                            # Если это человек, добавляем в список
+                            if class_name == 'person':
+                                person_detections.append(detection)
+                    
+                    # Обновляем статистику
+                    if camera_id in self.active_streams:
+                        self.active_streams[camera_id]['detection_count'] += len(detections)
+                        self.active_streams[camera_id]['last_detection'] = datetime.now()
+                    
+                    # Проверяем, нужно ли сохранить фото
+                    self._check_and_save_image(camera_id, frame, detections, user_id)
+                    
+                    # Проверяем на подозрительную активность
+                    self._check_suspicious_activity(camera_id, person_detections, user_id)
+        
+        except Exception as e:
+            print(f"[ERROR] Frame processing error: {e}")
+    
+    def _get_class_name(self, class_id):
+        """Получение имени класса по ID"""
+        class_names = [
+            'person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 'train', 'truck', 'boat',
+            'traffic light', 'fire hydrant', 'stop sign', 'parking meter', 'bench', 'bird', 'cat',
+            'dog', 'horse', 'sheep', 'cow', 'elephant', 'bear', 'zebra', 'giraffe', 'backpack',
+            'umbrella', 'handbag', 'tie', 'suitcase', 'frisbee', 'skis', 'snowboard', 'sports ball',
+            'kite', 'baseball bat', 'baseball glove', 'skateboard', 'surfboard', 'tennis racket',
+            'bottle', 'wine glass', 'cup', 'fork', 'knife', 'spoon', 'bowl', 'banana', 'apple',
+            'sandwich', 'orange', 'broccoli', 'carrot', 'hot dog', 'pizza', 'donut', 'cake',
+            'chair', 'couch', 'potted plant', 'bed', 'dining table', 'toilet', 'tv', 'laptop',
+            'mouse', 'remote', 'keyboard', 'cell phone', 'microwave', 'oven', 'toaster', 'sink',
+            'refrigerator', 'book', 'clock', 'vase', 'scissors', 'teddy bear', 'hair drier', 'toothbrush'
+        ]
+        
+        if class_id < len(class_names):
+            return class_names[class_id]
+        return f"class_{class_id}"
+    
+    def _update_detection_stats(self, camera_id, class_name):
+        """Обновление статистики обнаружений для камеры"""
+        if camera_id not in self.detection_stats:
+            self.detection_stats[camera_id] = {
+                'total_detections': 0,
+                'people_count': 0,
+                'vehicles_count': 0,
+                'other_objects': 0,
+                'detection_types': {},
+                'last_update': datetime.now()
+            }
+        
+        stats = self.detection_stats[camera_id]
+        stats['total_detections'] += 1
+        stats['last_update'] = datetime.now()
+        
+        class_name_lower = class_name.lower()
+        vehicle_classes = ['car', 'truck', 'bus', 'motorcycle', 'bicycle', 'train', 'boat', 'airplane']
+        
+        if class_name_lower == 'person':
+            stats['people_count'] += 1
+        elif class_name_lower in vehicle_classes:
+            stats['vehicles_count'] += 1
+        else:
+            stats['other_objects'] += 1
+        
+        # Подсчет по типам
+        if class_name not in stats['detection_types']:
+            stats['detection_types'][class_name] = 0
+        stats['detection_types'][class_name] += 1
+    
+    def _check_and_save_image(self, camera_id, frame, detections, user_id):
+        """Проверка и сохранение изображения каждые 5 минут"""
+        current_time = datetime.now()
+        last_save = self.last_save_times.get(camera_id)
+        
+        # Проверяем, прошло ли 5 минут с последнего сохранения
+        if last_save is None or (current_time - last_save).total_seconds() >= self.save_interval:
+            # Сохраняем если есть любые обнаружения
+            if detections:
+                self._save_image_with_detections(camera_id, frame, detections, user_id)
+                self.last_save_times[camera_id] = current_time
+    
+    def _save_image_with_detections(self, camera_id, frame, detections, user_id):
+        """Сохранение изображения с выделенными объектами"""
+        try:
+            from flask import current_app
+            
+            # Используем контекст приложения
+            with current_app.app_context():
+                # Создаем копию кадра для аннотации
+                annotated_frame = frame.copy()
+                
+                # Цвета для разных типов объектов
+                colors = {
+                    'person': (0, 255, 0),      # Зеленый для людей
+                    'car': (255, 0, 0),         # Синий для машин
+                    'truck': (255, 0, 0),       # Синий для грузовиков
+                    'bus': (255, 0, 0),         # Синий для автобусов
+                    'motorcycle': (255, 0, 0),  # Синий для мотоциклов
+                    'bicycle': (255, 0, 0),     # Синий для велосипедов
+                }
+                
+                person_count = 0
+                vehicle_count = 0
+                
+                # Рисуем bounding boxes для всех объектов
+                for detection in detections:
+                    x1, y1, x2, y2 = detection.bbox_x1, detection.bbox_y1, detection.bbox_x2, detection.bbox_y2
+                    
+                    # Выбираем цвет в зависимости от типа объекта
+                    object_type = detection.object_type.lower()
+                    if object_type == 'person':
+                        color = (0, 255, 0) if not detection.is_suspicious else (0, 0, 255)
+                        person_count += 1
+                    elif object_type in ['car', 'truck', 'bus', 'motorcycle', 'bicycle']:
+                        color = (255, 0, 0)
+                        vehicle_count += 1
+                    else:
+                        color = (0, 255, 255)  # Желтый для других объектов
+                    
+                    cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), color, 2)
+                    
+                    # Добавляем текст
+                    label = f"{detection.object_type}: {detection.confidence:.2f}"
+                    if detection.is_suspicious:
+                        label += " (SUSPICIOUS)"
+                    
+                    cv2.putText(annotated_frame, label, (x1, y1 - 10), 
+                               cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+                
+                # Сохраняем изображение
+                timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+                filename = f"camera_{camera_id}_{timestamp_str}.jpg"
+                filepath = os.path.join(self.images_dir, filename)
+                
+                cv2.imwrite(filepath, annotated_frame)
+                
+                # Сохраняем информацию в базу данных
+                detection_ids = json.dumps([d.id for d in detections])
+                object_types = json.dumps([d.object_type for d in detections])
+                is_suspicious = any(d.is_suspicious for d in detections)
+                
+                saved_image = SavedImage(
+                    camera_id=camera_id,
+                    image_path=filepath,
+                    person_count=person_count,
+                    vehicle_count=vehicle_count,
+                    total_objects=len(detections),
+                    is_suspicious=is_suspicious,
+                    detection_ids=detection_ids,
+                    object_types=object_types
+                )
+                
+                db.session.add(saved_image)
+                db.session.commit()
+                
+                print(f"[INFO] Saved image for camera {camera_id}: {filename} (People: {person_count}, Vehicles: {vehicle_count})")
+            
+        except Exception as e:
+            print(f"[ERROR] Error saving image: {e}")
+            try:
+                db.session.rollback()
+            except:
+                pass
+    
+    def _check_suspicious_activity(self, camera_id, person_detections, user_id):
+        """Проверка на подозрительную активность"""
+        try:
+            for detection in person_detections:
+                if detection.is_suspicious:
+                    # Создаем предупреждение
+                    alert = Alert(
+                        camera_id=camera_id,
+                        detection_id=detection.id,
+                        alert_type='suspicious_person',
+                        message=f"Обнаружен подозрительный человек с уверенностью {detection.confidence:.2f}",
+                        timestamp=datetime.now()
+                    )
+                    
+                    db.session.add(alert)
+                    db.session.commit()
+                    
+                    print(f"[ALERT] Suspicious person detected on camera {camera_id}")
+        
+        except Exception as e:
+            print(f"[ERROR] Error creating alert: {e}")
+    
+    def get_stream_status(self, camera_id):
+        """Получение статуса потока"""
+        if camera_id in self.active_streams:
+            stream_info = self.active_streams[camera_id]
+            return {
+                'status': stream_info['status'],
+                'detection_count': stream_info['detection_count'],
+                'last_detection': stream_info['last_detection'].isoformat() if stream_info['last_detection'] else None,
+                'uptime': (datetime.now() - stream_info['start_time']).total_seconds()
+            }
+        return None
+    
+    def get_all_active_streams(self):
+        """Получение всех активных потоков"""
+        return {camera_id: self.get_stream_status(camera_id) 
+                for camera_id in self.active_streams.keys()}
+    
+    def get_detection_stats(self, camera_id=None):
+        """Получение статистики обнаружений"""
+        if camera_id:
+            return self.detection_stats.get(camera_id, {})
+        return self.detection_stats
+    
+    def get_camera_detection_summary(self, camera_id):
+        """Получение краткой статистики для камеры"""
+        if camera_id not in self.detection_stats:
+            return {
+                'total_detections': 0,
+                'people_count': 0,
+                'vehicles_count': 0,
+                'other_objects': 0,
+                'last_update': None
+            }
+        
+        stats = self.detection_stats[camera_id]
+        return {
+            'total_detections': stats['total_detections'],
+            'people_count': stats['people_count'],
+            'vehicles_count': stats['vehicles_count'],
+            'other_objects': stats['other_objects'],
+            'last_update': stats['last_update'].isoformat() if stats['last_update'] else None,
+            'detection_types': stats['detection_types']
+        }
+
+# Глобальный экземпляр процессора
+server_processor = ServerVideoProcessor()
+

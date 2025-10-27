@@ -6,7 +6,7 @@
 import sqlite3
 import threading
 import time
-from youtube_stream_detector import youtube_stream_detector
+from app.detector.youtube_stream_detector import youtube_stream_detector
 
 def auto_start_youtube_detection():
     """Автоматический запуск YouTube детекции в фоновом режиме"""

@@ -7,7 +7,7 @@
 import os
 import sys
 from app import create_app, init_database
-from config import Config
+from app.config import Config
 
 def main():
     """Основная функция запуска сервера"""
