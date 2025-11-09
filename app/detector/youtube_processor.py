@@ -186,22 +186,27 @@ class YouTubeProcessor:
     def _save_detections(self, camera_id, detections, user_id, frame, db, Detection):
         """Сохранение детекций в базу данных"""
         try:
-            # Конвертируем кадр в base64 для сохранения
-            frame_base64 = yolo_detector.image_to_base64(frame)
-            
+            # Сохраняем только координаты, тип, время, дату, камеру и id (без изображений)
             for detection in detections:
+                bbox = detection.get('bbox', [0, 0, 0, 0])
                 # Создаем запись детекции
                 detection_record = Detection(
                     object_type=detection['class_name'],
                     confidence=detection['confidence'],
-                    timestamp=detection['timestamp'],
-                    image_url=frame_base64,
-                    camera_id=camera_id
+                    timestamp=detection.get('timestamp', datetime.now()),
+                    image_url=None,  # Не сохраняем изображение
+                    camera_id=camera_id,
+                    bbox_x1=int(bbox[0]),
+                    bbox_y1=int(bbox[1]),
+                    bbox_x2=int(bbox[2]),
+                    bbox_y2=int(bbox[3]),
+                    is_suspicious=detection.get('is_suspicious', False)
                 )
                 
                 db.session.add(detection_record)
             
             db.session.commit()
+            print(f"[INFO] Saved {len(detections)} detections for camera {camera_id} (coordinates only)")
             
         except Exception as e:
             print(f"[ERROR] YouTube detection save error: {e}")

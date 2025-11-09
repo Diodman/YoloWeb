@@ -158,6 +158,14 @@
                                     <p class="text-xs text-gray-500 mt-1">
                                         Поддерживаемые форматы: HTTP/HTTPS (MP4, WebM, HLS), RTSP (требует прокси)
                                     </p>
+                                    <div class="mt-3">
+                                        <label class="form-label">Или выбрать видео из папки <code>video</code>:</label>
+                                        <div class="flex gap-2">
+                                            <select id="local-video-select" class="form-input"></select>
+                                            <button type="button" class="btn-secondary" id="use-local-video-btn">Выбрать</button>
+                                        </div>
+                                        <p class="text-xs text-gray-400 mt-1">Будет использован локальный путь вида <code>video/имя_файла.mp4</code></p>
+                                    </div>
                                     <div class="text-xs text-gray-400 mt-2">
                                         <p class="font-medium mb-1">Примеры для прямых эфиров:</p>
                                         <ul class="space-y-1">
@@ -342,6 +350,39 @@ function deleteCamera(cameraId) {
 }
 
 // Обработка формы добавления камеры удалена - используется обработчик из main.js
+
+// Загрузка списка локальных видео для модалки добавления камеры
+document.addEventListener('DOMContentLoaded', function() {
+    const select = document.getElementById('local-video-select');
+    const useBtn = document.getElementById('use-local-video-btn');
+    const urlInput = document.getElementById('camera-url');
+    if (select && useBtn && urlInput) {
+        fetch('/api/videos')
+            .then(r => r.json())
+            .then(data => {
+                if (data.success && Array.isArray(data.files) && data.files.length) {
+                    select.innerHTML = '';
+                    data.files.forEach(f => {
+                        const opt = document.createElement('option');
+                        opt.value = f.name;
+                        opt.textContent = `${f.name}`;
+                        select.appendChild(opt);
+                    });
+                } else {
+                    select.innerHTML = '<option value="">Нет файлов</option>';
+                }
+            })
+            .catch(() => {
+                select.innerHTML = '<option value="">Ошибка загрузки</option>';
+            });
+        useBtn.addEventListener('click', function() {
+            const file = select.value;
+            if (file) {
+                urlInput.value = `video/${file}`;
+            }
+        });
+    }
+});
 
 // Обработка формы редактирования камеры
 document.getElementById('edit-camera-form').addEventListener('submit', function(e) {

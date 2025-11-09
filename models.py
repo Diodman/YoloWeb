@@ -33,14 +33,14 @@ class Detection(db.Model):
     object_type = db.Column(db.String(50), nullable=False)
     confidence = db.Column(db.Float, nullable=False)
     timestamp = db.Column(db.DateTime, default=datetime.utcnow)
-    image_url = db.Column(db.String(200))
+    image_url = db.Column(db.String(200), nullable=True)  # Оставлено для обратной совместимости, но не используется
     camera_id = db.Column(db.Integer, db.ForeignKey('camera.id'), nullable=False)
     camera = db.relationship('Camera', backref='detections')
     is_suspicious = db.Column(db.Boolean, default=False)
-    bbox_x1 = db.Column(db.Integer)
-    bbox_y1 = db.Column(db.Integer)
-    bbox_x2 = db.Column(db.Integer)
-    bbox_y2 = db.Column(db.Integer)
+    bbox_x1 = db.Column(db.Integer, nullable=False)
+    bbox_y1 = db.Column(db.Integer, nullable=False)
+    bbox_x2 = db.Column(db.Integer, nullable=False)
+    bbox_y2 = db.Column(db.Integer, nullable=False)
 
 class SavedImage(db.Model):
     """Модель для сохранения фото с выделенными объектами каждые 5 минут"""

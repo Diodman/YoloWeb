@@ -19,7 +19,7 @@ from app.models import db, Detection, SavedImage, Alert, Camera
 from app.detector.yolo_detector import YOLODetector
 
 class ServerVideoProcessor:
-    def __init__(self, model_path='yolov8s.pt', confidence_threshold=0.5):
+    def __init__(self, model_path='yolov8s.pt', confidence_threshold=0.25):
         """
         Инициализация серверного процессора видео
         
@@ -39,6 +39,9 @@ class ServerVideoProcessor:
         
         # Статистика обнаружений для каждой камеры
         self.detection_stats = {}
+        
+        # Буфер для последних обработанных кадров (для MJPEG стрима)
+        self.frame_buffers = {}  # camera_id -> {'frame': numpy array, 'timestamp': datetime}
         
         # Настройки сохранения
         self.save_interval = 300  # 5 минут в секундах
@@ -130,8 +133,17 @@ class ServerVideoProcessor:
         if camera_id in self.active_streams:
             self.active_streams[camera_id]['status'] = 'stopping'
             print(f"[INFO] Stopping video processing for camera {camera_id}")
+            # Очищаем буфер кадра
+            if camera_id in self.frame_buffers:
+                del self.frame_buffers[camera_id]
             return True
         return False
+    
+    def get_latest_frame(self, camera_id):
+        """Получение последнего обработанного кадра для стрима"""
+        if camera_id in self.frame_buffers:
+            return self.frame_buffers[camera_id]['frame']
+        return None
     
     def _process_video_stream(self, camera_id, camera_url, user_id):
         """Основной цикл обработки видеопотока"""
@@ -153,48 +165,119 @@ class ServerVideoProcessor:
                 return
             
             # Открываем обычный видеопоток
-            if isinstance(camera_url, int) or camera_url.isdigit():
+            if isinstance(camera_url, int) or (isinstance(camera_url, str) and camera_url.isdigit()):
                 cap = cv2.VideoCapture(int(camera_url))
             else:
-                cap = cv2.VideoCapture(camera_url)
+                # Разрешаем локальные файлы из папки video по относительному пути вида "video/filename.mp4"
+                resolved_path = camera_url
+                try:
+                    from pathlib import Path
+                    # Абсолютный корень проекта: app/camera/.. -> app/.. -> корень
+                    project_root = Path(__file__).resolve().parents[2]
+                    video_dir = project_root / 'video'
+
+                    print(f"[DEBUG] Processing path: {camera_url}")
+                    print(f"[DEBUG] Project root: {project_root}")
+                    print(f"[DEBUG] Video dir: {video_dir}")
+
+                    # Если передан относительный путь с префиксом video/ или просто имя файла, строим абсолютный путь
+                    url_path = Path(camera_url)
+                    if not (str(camera_url).startswith('rtsp://') or str(camera_url).startswith('http://') or str(camera_url).startswith('https://')):
+                        if url_path.is_absolute():
+                            candidate = url_path
+                            print(f"[DEBUG] Absolute path: {candidate}")
+                        else:
+                            # Если указано с префиксом video/, извлекаем имя файла
+                            if url_path.parts and url_path.parts[0] == 'video':
+                                filename = url_path.name
+                            else:
+                                filename = str(url_path)
+                            candidate = video_dir / filename
+                            print(f"[DEBUG] Resolved filename: {filename}, candidate: {candidate}")
+
+                        # Если файл существует, используем его
+                        if candidate.exists() and candidate.is_file():
+                            resolved_path = str(candidate)
+                            print(f"[INFO] Using resolved path: {resolved_path}")
+                        else:
+                            print(f"[WARNING] File not found: {candidate}")
+                except Exception as e:
+                    print(f"[ERROR] Path resolution error: {e}")
+                    import traceback
+                    traceback.print_exc()
+                    # На случай проблем с разрешением пути, пробуем открыть как есть
+                    resolved_path = camera_url
+
+                print(f"[INFO] Opening video: {resolved_path}")
+                cap = cv2.VideoCapture(resolved_path)
             
             if not cap.isOpened():
                 print(f"[ERROR] Cannot open video stream: {camera_url}")
+                print(f"[ERROR] Resolved path was: {resolved_path if 'resolved_path' in locals() else 'N/A'}")
+                # Очищаем буфер и обновляем статус
+                if camera_id in self.active_streams:
+                    self.active_streams[camera_id]['status'] = 'error'
                 return
             
-            print(f"[INFO] Video stream opened for camera {camera_id}")
+            print(f"[INFO] Video stream opened for camera {camera_id}: {resolved_path if 'resolved_path' in locals() else camera_url}")
+            
+            # Получаем информацию о видео
+            fps = cap.get(cv2.CAP_PROP_FPS)
+            frame_count_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            print(f"[INFO] Video info: FPS={fps}, Total frames={frame_count_total}")
+            
             frame_count = 0
             
-            while self.active_streams.get(camera_id, {}).get('status') == 'running':
-                ret, frame = cap.read()
-                if not ret:
-                    print(f"[WARNING] Cannot read frame from camera {camera_id}")
-                    time.sleep(1)
-                    continue
-                
-                frame_count += 1
-                
-                # Обрабатываем каждый 10-й кадр для оптимизации
-                if frame_count % 10 == 0:
+            # Гарантируем доступ к базе данных из фонового потока
+            from flask import current_app
+            try:
+                app = current_app._get_current_object()
+                app_context = app.app_context()
+            except:
+                from app import create_app
+                app = create_app()
+                app_context = app.app_context()
+            
+            with app_context:
+                while self.active_streams.get(camera_id, {}).get('status') == 'running':
+                    ret, frame = cap.read()
+                    if not ret:
+                        print(f"[WARNING] Cannot read frame from camera {camera_id}")
+                        time.sleep(1)
+                        continue
+                    
+                    frame_count += 1
+                    
+                    # Обрабатываем каждый кадр для стрима с детекциями
+                    # Небольшая задержка для снижения нагрузки (10 FPS)
                     self._process_frame(camera_id, frame, user_id)
-                
-                # Небольшая задержка для снижения нагрузки
-                time.sleep(0.1)
+                    time.sleep(0.1)  # ~10 FPS для обработки
         
         except Exception as e:
             print(f"[ERROR] Video processing error for camera {camera_id}: {e}")
+            import traceback
+            traceback.print_exc()
         finally:
             if cap:
                 cap.release()
             if camera_id in self.active_streams:
                 del self.active_streams[camera_id]
+            # Очищаем буфер кадра при остановке
+            if camera_id in self.frame_buffers:
+                del self.frame_buffers[camera_id]
             print(f"[INFO] Video processing stopped for camera {camera_id}")
     
     def _process_frame(self, camera_id, frame, user_id):
         """Обработка отдельного кадра"""
         try:
+            # Создаем копию кадра для аннотации
+            annotated_frame = frame.copy()
+            
             # Выполняем детекцию
             results = self.model(frame, conf=self.confidence_threshold)
+            
+            detections = []
+            person_detections = []
             
             if results and len(results) > 0:
                 result = results[0]
@@ -204,20 +287,42 @@ class ServerVideoProcessor:
                     confidences = result.boxes.conf.cpu().numpy()
                     class_ids = result.boxes.cls.cpu().numpy().astype(int)
                     
-                    detections = []
-                    person_detections = []
                     vehicle_classes = ['car', 'truck', 'bus', 'motorcycle', 'bicycle', 'train', 'boat', 'airplane']
+                    
+                    # Цвета для разных типов объектов
+                    colors = {
+                        'person': (0, 255, 0),      # Зеленый для людей
+                        'car': (255, 0, 0),          # Синий для машин
+                        'truck': (255, 0, 0),
+                        'bus': (255, 0, 0),
+                        'motorcycle': (255, 0, 0),
+                        'bicycle': (255, 0, 0),
+                    }
                     
                     for i, (box, conf, class_id) in enumerate(zip(boxes, confidences, class_ids)):
                         if conf >= self.confidence_threshold:
                             x1, y1, x2, y2 = box.astype(int)
                             class_name = self._get_class_name(class_id)
                             
-                            # Сохраняем детекцию в базу данных
+                            # Рисуем bounding box на аннотированном кадре
+                            color = colors.get(class_name, (0, 255, 255))  # Желтый для других
+                            cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), color, 2)
+                            
+                            # Добавляем текст с классом и уверенностью
+                            label = f"{class_name}: {conf:.2f}"
+                            label_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)[0]
+                            cv2.rectangle(annotated_frame, (x1, y1 - label_size[1] - 10), 
+                                        (x1 + label_size[0], y1), color, -1)
+                            cv2.putText(annotated_frame, label, (x1, y1 - 5),
+                                       cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+                            
+                            # Сохраняем детекцию в базу данных (только координаты, тип, время, дату, камеру и id)
                             detection = Detection(
                                 object_type=class_name,
                                 confidence=float(conf),
                                 camera_id=camera_id,
+                                timestamp=datetime.now(),
+                                image_url=None,  # Не сохраняем изображение
                                 bbox_x1=int(x1),
                                 bbox_y1=int(y1),
                                 bbox_x2=int(x2),
@@ -236,20 +341,30 @@ class ServerVideoProcessor:
                             # Если это человек, добавляем в список
                             if class_name == 'person':
                                 person_detections.append(detection)
-                    
-                    # Обновляем статистику
-                    if camera_id in self.active_streams:
-                        self.active_streams[camera_id]['detection_count'] += len(detections)
-                        self.active_streams[camera_id]['last_detection'] = datetime.now()
-                    
-                    # Проверяем, нужно ли сохранить фото
-                    self._check_and_save_image(camera_id, frame, detections, user_id)
-                    
-                    # Проверяем на подозрительную активность
-                    self._check_suspicious_activity(camera_id, person_detections, user_id)
+            
+            # Сохраняем обработанный кадр в буфер (всегда, даже если детекций нет)
+            self.frame_buffers[camera_id] = {
+                'frame': annotated_frame,
+                'timestamp': datetime.now()
+            }
+            
+            # Обновляем статистику
+            if camera_id in self.active_streams:
+                self.active_streams[camera_id]['detection_count'] += len(detections)
+                self.active_streams[camera_id]['last_detection'] = datetime.now()
+            
+            # Проверяем, нужно ли сохранить фото
+            if detections:
+                self._check_and_save_image(camera_id, frame, detections, user_id)
+            
+            # Проверяем на подозрительную активность
+            if person_detections:
+                self._check_suspicious_activity(camera_id, person_detections, user_id)
         
         except Exception as e:
             print(f"[ERROR] Frame processing error: {e}")
+            import traceback
+            traceback.print_exc()
     
     def _get_class_name(self, class_id):
         """Получение имени класса по ID"""

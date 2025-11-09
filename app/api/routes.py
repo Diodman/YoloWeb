@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify, flash, redirect, url_for, send_file
+from flask import Blueprint, request, jsonify, flash, redirect, url_for, send_file, send_from_directory
 from flask_login import login_required, current_user
 from app.models import Camera, Detection, SavedImage, Alert, db
 from datetime import datetime
@@ -10,6 +10,10 @@ from app.detector.youtube_stream_detector import youtube_stream_detector
 from app.camera.server_video_processor import server_processor
 import os
 import json
+from pathlib import Path
+import mimetypes
+import base64
+from io import BytesIO
 
 api_bp = Blueprint('api', __name__)
 
@@ -130,10 +134,77 @@ def api_detections():
         'id': d.id,
         'object_type': d.object_type,
         'camera_name': d.camera.name,
+        'camera_id': d.camera_id,
         'confidence': d.confidence,
         'timestamp': d.timestamp.strftime('%Y-%m-%d %H:%M:%S'),
-        'image_url': d.image_url
+        'bbox_x1': d.bbox_x1,
+        'bbox_y1': d.bbox_y1,
+        'bbox_x2': d.bbox_x2,
+        'bbox_y2': d.bbox_y2,
+        'is_suspicious': d.is_suspicious
     } for d in detections])
+
+@api_bp.route('/api/detections/<int:detection_id>', methods=['GET'])
+@login_required
+def api_get_detection(detection_id):
+    """Получение одной детекции (координаты, тип, время, дата, камера, id)"""
+    try:
+        detection = Detection.query.join(Camera).filter(
+            Detection.id == detection_id,
+            Camera.user_id == current_user.id
+        ).first()
+        if not detection:
+            return jsonify({'success': False, 'error': 'Detection not found'}), 404
+
+        return jsonify({
+            'success': True,
+            'detection': {
+                'id': detection.id,
+                'object_type': detection.object_type,
+                'camera_name': detection.camera.name,
+                'camera_id': detection.camera_id,
+                'confidence': detection.confidence,
+                'timestamp': detection.timestamp.strftime('%Y-%m-%d %H:%M:%S'),
+                'bbox_x1': detection.bbox_x1,
+                'bbox_y1': detection.bbox_y1,
+                'bbox_x2': detection.bbox_x2,
+                'bbox_y2': detection.bbox_y2,
+                'is_suspicious': detection.is_suspicious
+            }
+        })
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@api_bp.route('/api/detections/<int:detection_id>/view', methods=['GET'])
+@login_required
+def api_view_detection_image(detection_id):
+    """Отдать изображение детекции. Теперь изображения не сохраняются, ищем только в SavedImage"""
+    try:
+        detection = Detection.query.join(Camera).filter(
+            Detection.id == detection_id,
+            Camera.user_id == current_user.id
+        ).first()
+        if not detection:
+            return jsonify({'success': False, 'error': 'Detection not found'}), 404
+
+        # Ищем сохраненное изображение, содержащее эту детекцию
+        from app.models import SavedImage
+        candidates = SavedImage.query.join(Camera).filter(
+            Camera.user_id == current_user.id,
+            SavedImage.detection_ids.isnot(None)
+        ).order_by(SavedImage.timestamp.desc()).limit(200).all()
+
+        for img in candidates:
+            try:
+                ids = json.loads(img.detection_ids) if img.detection_ids else []
+                if detection_id in ids and img.image_path and os.path.exists(img.image_path):
+                    return send_file(img.image_path, mimetype='image/jpeg')
+            except Exception:
+                continue
+
+        return jsonify({'success': False, 'error': 'Image not available. Images are no longer saved with detections.'}), 404
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 @api_bp.route('/api/detections/recent', methods=['GET'])
 @login_required
@@ -165,8 +236,7 @@ def api_recent_detections():
                 'bbox_y1': d.bbox_y1,
                 'bbox_x2': d.bbox_x2,
                 'bbox_y2': d.bbox_y2,
-                'is_suspicious': d.is_suspicious,
-                'image_url': d.image_url
+                'is_suspicious': d.is_suspicious
             } for d in detections]
         })
     
@@ -403,6 +473,70 @@ def api_background_status():
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
+# ===== Локальные видео из папки video =====
+@api_bp.route('/api/videos', methods=['GET'])
+@login_required
+def api_list_videos():
+    """Список видеофайлов в папке video"""
+    try:
+        project_root = Path(__file__).resolve().parents[2]
+        video_dir = project_root / 'video'
+        video_dir.mkdir(parents=True, exist_ok=True)
+        exts = {'.mp4', '.webm', '.mkv', '.avi', '.mov'}
+        files = []
+        for p in sorted(video_dir.glob('*')):
+            if p.is_file() and p.suffix.lower() in exts:
+                files.append({
+                    'name': p.name,
+                    'size': p.stat().st_size
+                })
+        return jsonify({'success': True, 'files': files})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@api_bp.route('/videos/<path:filename>', methods=['GET'])
+@login_required
+def serve_video(filename):
+    """Отдача видеофайла из папки video для воспроизведения в браузере"""
+    try:
+        project_root = Path(__file__).resolve().parents[2]
+        video_dir = project_root / 'video'
+        video_dir.mkdir(parents=True, exist_ok=True)
+
+        # Нормализуем и проверяем, что файл остаётся внутри каталога video
+        requested = Path(filename)
+        # Разрешаем только файлы из корня папки video (без поддиректорий)
+        safe_path = (video_dir / requested.name).resolve()
+        if video_dir.resolve() != safe_path.parent:
+            return jsonify({'success': False, 'error': 'Invalid path'}), 400
+        if not safe_path.exists() or not safe_path.is_file():
+            return jsonify({'success': False, 'error': 'File not found'}), 404
+
+        # Определяем MIME с запасными вариантами для популярных контейнеров
+        mime, _ = mimetypes.guess_type(safe_path.name)
+        if not mime:
+            ext = safe_path.suffix.lower()
+            mime_map = {
+                '.mp4': 'video/mp4',
+                '.m4v': 'video/mp4',
+                '.webm': 'video/webm',
+                '.ogv': 'video/ogg',
+                '.mov': 'video/quicktime',
+                '.avi': 'video/x-msvideo',
+                '.mkv': 'video/x-matroska'
+            }
+            mime = mime_map.get(ext, 'application/octet-stream')
+
+        # Отдаём файл напрямую, чтобы корректно работали Range-запросы (206 Partial Content)
+        response = send_file(safe_path, as_attachment=False, conditional=True, mimetype=mime)
+        # Явно разрешаем диапазонные запросы для HTML5 video
+        response.headers['Accept-Ranges'] = 'bytes'
+        # Небольшой кэш, чтобы улучшить воспроизведение
+        response.headers['Cache-Control'] = 'public, max-age=3600'
+        return response
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
 # API endpoints для сохраненных изображений
 @api_bp.route('/api/saved-images', methods=['GET'])
 @login_required
@@ -636,6 +770,59 @@ def api_stop_server_processing(camera_id):
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
+@api_bp.route('/api/cameras/<int:camera_id>/stream', methods=['GET'])
+@login_required
+def api_camera_stream(camera_id):
+    """MJPEG поток обработанных кадров с детекциями"""
+    try:
+        camera = Camera.query.filter_by(id=camera_id, user_id=current_user.id).first()
+        if not camera:
+            return jsonify({'success': False, 'error': 'Camera not found'}), 404
+        
+        from flask import Response
+        import time
+        import numpy as np
+        
+        def generate_stream():
+            """Генератор для MJPEG потока"""
+            frame_count = 0
+            while True:
+                frame = server_processor.get_latest_frame(camera_id)
+                if frame is not None:
+                    # Кодируем кадр в JPEG
+                    ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                    if ret:
+                        frame_bytes = buffer.tobytes()
+                        yield (b'--frame\r\n'
+                               b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+                        frame_count += 1
+                else:
+                    # Если кадров еще нет, отправляем placeholder или черный кадр
+                    if frame_count == 0:
+                        # Создаем черный кадр 640x480
+                        placeholder = np.zeros((480, 640, 3), dtype=np.uint8)
+                        cv2.putText(placeholder, 'Waiting for frames...', (50, 240),
+                                   cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+                        ret, buffer = cv2.imencode('.jpg', placeholder, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                        if ret:
+                            frame_bytes = buffer.tobytes()
+                            yield (b'--frame\r\n'
+                                   b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+                
+                # Небольшая задержка для стабильности потока (10 FPS)
+                time.sleep(0.1)
+        
+        return Response(
+            generate_stream(),
+            mimetype='multipart/x-mixed-replace; boundary=frame'
+        )
+    
+    except Exception as e:
+        print(f"[ERROR] Stream error for camera {camera_id}: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
 # API endpoints для статистики обнаружений
 @api_bp.route('/api/cameras/<int:camera_id>/detection-stats', methods=['GET'])
 @login_required
@@ -653,6 +840,7 @@ def api_get_camera_detection_stats(camera_id):
         from datetime import datetime, timedelta
         yesterday = datetime.now() - timedelta(days=1)
         
+        # Получаем статистику из базы данных за последние 24 часа
         db_stats = db.session.query(
             Detection.object_type,
             db.func.count(Detection.id).label('count')
@@ -668,11 +856,42 @@ def api_get_camera_detection_stats(camera_id):
             'detection_types_24h': {row.object_type: row.count for row in db_stats}
         }
         
+        # Получаем последние детекции (за последний час) для realtime статистики
+        one_hour_ago = datetime.now() - timedelta(hours=1)
+        recent_detections = Detection.query.filter(
+            Detection.camera_id == camera_id,
+            Detection.timestamp >= one_hour_ago
+        ).count()
+        
+        # Для YouTube или других камер, обрабатываемых отдельно, используем данные из БД
+        is_youtube = camera.stream_url and ('youtube.com' in camera.stream_url or 'youtu.be' in camera.stream_url)
+        if is_youtube or stats.get('total_detections', 0) == 0:
+            # Используем реальные данные из БД за последний час
+            recent_stats = db.session.query(
+                Detection.object_type,
+                db.func.count(Detection.id).label('count')
+            ).filter(
+                Detection.camera_id == camera_id,
+                Detection.timestamp >= one_hour_ago
+            ).group_by(Detection.object_type).all()
+            
+            realtime_stats = {
+                'total_detections': sum(row.count for row in recent_stats),
+                'people_count': sum(row.count for row in recent_stats if row.object_type == 'person'),
+                'vehicles_count': sum(row.count for row in recent_stats if row.object_type in ['car', 'truck', 'bus', 'motorcycle', 'bicycle']),
+                'other_objects': sum(row.count for row in recent_stats if row.object_type not in ['person', 'car', 'truck', 'bus', 'motorcycle', 'bicycle']),
+                'last_update': datetime.now().isoformat() if recent_stats else None,
+                'detection_types': {row.object_type: row.count for row in recent_stats}
+            }
+        else:
+            # Используем статистику из server_processor
+            realtime_stats = stats
+        
         return jsonify({
             'success': True,
             'camera_id': camera_id,
             'camera_name': camera.name,
-            'realtime_stats': stats,
+            'realtime_stats': realtime_stats,
             'database_stats_24h': db_summary
         })
     

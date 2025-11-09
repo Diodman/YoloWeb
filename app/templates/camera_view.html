@@ -32,8 +32,10 @@
     <div class="relative" id="video-container">
         {% if camera.stream_url %}
             <div class="relative w-full" style="padding-bottom: 56.25%;"> <!-- 16:9 aspect ratio -->
-                <!-- Canvas для отображения детекций -->
-                <canvas id="detection-canvas" class="absolute top-0 left-0 w-full h-full pointer-events-none z-10"></canvas>
+                <!-- Canvas для отображения детекций (только для сетевых потоков и YouTube) -->
+                {% if not ('youtube.com' in camera.stream_url or 'youtu.be' in camera.stream_url) and (camera.stream_url.startswith('http://') or camera.stream_url.startswith('https://') or camera.stream_url.startswith('rtsp://')) %}
+                    <canvas id="detection-canvas" class="absolute top-0 left-0 w-full h-full pointer-events-none z-10"></canvas>
+                {% endif %}
                 
                 {% if 'youtube.com' in camera.stream_url or 'youtu.be' in camera.stream_url %}
                     <!-- YouTube видео через iframe -->
@@ -46,46 +48,37 @@
                         allowfullscreen>
                     </iframe>
                 {% else %}
-                    <!-- Обычный video элемент для других потоков -->
-                    <video 
-                        id="camera-video" 
-                        class="absolute top-0 left-0 w-full h-full object-cover"
-                        controls
-                        autoplay
-                        muted
-                        playsinline
-                        preload="metadata"
-                        crossorigin="anonymous">
-                        <!-- Поддержка различных типов потоков -->
-                        {% if camera.stream_url.startswith('rtsp://') %}
-                            <!-- RTSP потоки требуют специальной обработки -->
-                            <source src="{{ camera.stream_url }}" type="application/x-mpegURL">
-                        {% elif camera.stream_url.startswith('http://') or camera.stream_url.startswith('https://') %}
-                            <!-- HTTP/HTTPS потоки -->
-                            {% if '.m3u8' in camera.stream_url %}
-                                <!-- HLS поток (прямой эфир) -->
+                    {% if camera.stream_url.startswith('http://') or camera.stream_url.startswith('https://') or camera.stream_url.startswith('rtsp://') %}
+                        <!-- Обычный video элемент для сетевых потоков -->
+                        <video 
+                            id="camera-video" 
+                            class="absolute top-0 left-0 w-full h-full object-cover"
+                            controls
+                            autoplay
+                            muted
+                            playsinline
+                            preload="metadata"
+                            crossorigin="anonymous">
+                            {% if camera.stream_url.startswith('rtsp://') %}
+                                <source src="{{ camera.stream_url }}" type="application/x-mpegURL">
+                            {% elif '.m3u8' in camera.stream_url %}
                                 <source src="{{ camera.stream_url }}" type="application/x-mpegURL">
                             {% elif '.mpd' in camera.stream_url %}
-                                <!-- DASH поток -->
                                 <source src="{{ camera.stream_url }}" type="application/dash+xml">
-                            {% elif 'twitch.tv' in camera.stream_url %}
-                                <!-- Twitch -->
-                                <source src="{{ camera.stream_url }}" type="application/x-mpegURL">
                             {% else %}
-                                <!-- Общие HTTP/HTTPS потоки -->
                                 <source src="{{ camera.stream_url }}" type="video/mp4">
                                 <source src="{{ camera.stream_url }}" type="video/webm">
-                                <source src="{{ camera.stream_url }}" type="application/x-mpegURL">
                             {% endif %}
-                        {% else %}
-                            <!-- Локальные файлы -->
-                            <source src="{{ camera.stream_url }}" type="video/mp4">
-                            <source src="{{ camera.stream_url }}" type="video/webm">
-                        {% endif %}
-                        <p class="absolute inset-0 flex items-center justify-center text-gray-500">
-                            Ваш браузер не поддерживает воспроизведение видео.
-                        </p>
-                    </video>
+                            <p class="absolute inset-0 flex items-center justify-center text-gray-500">Ваш браузер не поддерживает воспроизведение видео.</p>
+                        </video>
+                    {% else %}
+                        <!-- MJPEG поток с обработанными кадрами для локальных файлов -->
+                        <img 
+                            id="camera-stream"
+                            class="absolute top-0 left-0 w-full h-full object-cover"
+                            src="{{ url_for('api.api_camera_stream', camera_id=camera.id) }}"
+                            alt="Video stream with detections">
+                    {% endif %}
                 {% endif %}
                 
                 <!-- Индикатор загрузки -->
@@ -245,6 +238,7 @@ let frameCount = 0;
 
 document.addEventListener('DOMContentLoaded', function() {
     video = document.getElementById('camera-video');
+    const cameraStream = document.getElementById('camera-stream');
     const youtubePlayer = document.getElementById('youtube-player');
     detectionCanvas = document.getElementById('detection-canvas');
     
@@ -255,12 +249,23 @@ document.addEventListener('DOMContentLoaded', function() {
     
     if (video) {
         initializeVideo();
+    } else if (cameraStream) {
+        initializeStream();
     } else if (youtubePlayer) {
         initializeYouTube();
     }
     
     // Запускаем детекцию камеры на бэкенде
-    startCameraDetection();
+    const streamUrl = '{{ camera.stream_url or "" }}';
+    const isYouTube = streamUrl.includes('youtube.com') || streamUrl.includes('youtu.be');
+    
+    if (cameraStream) {
+        // Для локальных видео - запускаем серверную обработку
+        startCameraDetection();
+    } else if (isYouTube && video === null) {
+        // Для YouTube - запускаем фоновую детекцию (если не запущена)
+        startBackgroundDetection();
+    }
 });
 
 function resizeCanvas() {
@@ -325,10 +330,12 @@ function startDetectionLoop() {
         clearInterval(detectionInterval);
     }
     
-    // Получаем детекции каждые 500ms
+    // Получаем детекции и обновляем статистику каждые 500ms
     detectionInterval = setInterval(() => {
         if (detectionEnabled) {
             getRecentDetections();
+            // Обновляем статистику из API
+            updateServerStats();
         }
     }, 500);
 }
@@ -470,23 +477,57 @@ function updateServerStats() {
                 const realtimeStats = data.realtime_stats;
                 const detectionCount = document.getElementById('detection-count');
                 const fpsElement = document.getElementById('detection-fps');
+                const accuracyElement = document.getElementById('detection-accuracy');
                 
                 if (detectionCount) {
-                    detectionCount.textContent = realtimeStats.total_detections || 0;
+                    const total = realtimeStats.total_detections || 0;
+                    detectionCount.textContent = total;
+                    
+                    // Если есть детекции, обновляем статус кнопки
+                    if (total > 0) {
+                        const button = document.getElementById('detection-toggle');
+                        if (button) {
+                            button.className = 'px-3 py-1 bg-green-600 hover:bg-green-700 rounded text-sm';
+                            button.innerHTML = '<i data-feather="eye" class="w-4 h-4 mr-1"></i>Детекция ВКЛ';
+                            feather.replace();
+                        }
+                    }
                 }
                 
                 if (fpsElement) {
-                    // Показываем реальный FPS обработки
-                    const fps = realtimeStats.processing_fps || 0;
+                    // Для YouTube показываем примерный FPS (2 FPS), для других - processing_fps
+                    const isYouTube = '{{ camera.stream_url }}'.includes('youtube.com') || '{{ camera.stream_url }}'.includes('youtu.be');
+                    let fps = 0;
+                    if (isYouTube) {
+                        fps = realtimeStats.total_detections > 0 ? 2.0 : 0.0;
+                    } else {
+                        fps = realtimeStats.processing_fps || 0;
+                        // Если нет processing_fps, но есть детекции, считаем примерно
+                        if (fps === 0 && realtimeStats.total_detections > 0) {
+                            fps = 2.0; // Примерная оценка
+                        }
+                    }
                     fpsElement.textContent = fps > 0 ? fps.toFixed(1) : '0.0';
                 }
                 
-                // Обновляем статус кнопки на основе серверной статистики
-                const button = document.getElementById('detection-toggle');
-                if (button && realtimeStats.last_update) {
-                    button.className = 'px-3 py-1 bg-green-600 hover:bg-green-700 rounded text-sm';
-                    button.innerHTML = '<i data-feather="eye" class="w-4 h-4 mr-1"></i>Детекция ВКЛ';
-                    feather.replace();
+                // Обновляем точность (средняя уверенность последних детекций)
+                if (accuracyElement && realtimeStats.detection_types) {
+                    // Получаем последние детекции для расчета средней уверенности
+                    fetch(`/api/detections/recent?limit=10&camera_id={{ camera.id }}`)
+                        .then(response => response.json())
+                        .then(data => {
+                            if (data.success && data.detections && data.detections.length > 0) {
+                                const avgConfidence = data.detections.reduce((sum, d) => sum + (d.confidence || 0), 0) / data.detections.length;
+                                accuracyElement.textContent = Math.round(avgConfidence * 100) + '%';
+                            } else {
+                                accuracyElement.textContent = '0%';
+                            }
+                        })
+                        .catch(() => {
+                            accuracyElement.textContent = '0%';
+                        });
+                } else if (accuracyElement) {
+                    accuracyElement.textContent = '0%';
                 }
             }
         })
@@ -619,6 +660,43 @@ function toggleDetection() {
     }
     
     feather.replace();
+}
+
+function initializeStream() {
+    const loadingIndicator = document.getElementById('loading-indicator');
+    const errorIndicator = document.getElementById('error-indicator');
+    const connectionStatus = document.getElementById('connection-status');
+    const cameraStream = document.getElementById('camera-stream');
+    
+    // Обработчики событий для MJPEG потока
+    cameraStream.addEventListener('load', function() {
+        if (loadingIndicator) {
+            loadingIndicator.classList.add('hidden');
+        }
+        if (errorIndicator) {
+            errorIndicator.classList.add('hidden');
+        }
+        if (connectionStatus) {
+            connectionStatus.textContent = 'Поток с детекциями подключен';
+        }
+    });
+    
+    cameraStream.addEventListener('error', function() {
+        if (loadingIndicator) {
+            loadingIndicator.classList.add('hidden');
+        }
+        if (errorIndicator) {
+            errorIndicator.classList.remove('hidden');
+        }
+        if (connectionStatus) {
+            connectionStatus.textContent = 'Ошибка загрузки потока';
+        }
+    });
+    
+    // Показываем индикатор загрузки сразу
+    if (loadingIndicator) {
+        loadingIndicator.classList.remove('hidden');
+    }
 }
 
 function initializeYouTube() {

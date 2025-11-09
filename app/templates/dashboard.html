@@ -78,17 +78,18 @@
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
         {% for detection in recent_detections %}
         <div class="bg-white rounded-lg shadow-md overflow-hidden transition-all duration-300 detection-card">
-            <div class="relative h-48">
-                {% if detection.image_url %}
-                <img src="{{ detection.image_url }}" class="w-full h-full object-cover" alt="Обнаружение">
-                {% else %}
-                <div class="w-full h-full bg-gray-200 flex items-center justify-center">
-                    <i data-feather="image" class="w-12 h-12 text-gray-400"></i>
+            <div class="relative h-48 bg-gradient-to-br from-gray-100 to-gray-200 flex items-center justify-center">
+                <div class="text-center">
+                    <i data-feather="target" class="w-16 h-16 text-gray-400 mx-auto"></i>
+                    <div class="mt-2">
+                        <span class="px-2 py-1 text-xs rounded-full {% if detection.object_type == 'person' or detection.object_type == 'Person' %}bg-green-100 text-green-800{% else %}bg-blue-100 text-blue-800{% endif %}">
+                            {{ detection.object_type }}
+                        </span>
+                    </div>
                 </div>
-                {% endif %}
                 <div class="absolute top-2 left-2">
-                    <span class="px-2 py-1 text-xs rounded-full {% if detection.object_type == 'Person' %}badge-person{% else %}badge-vehicle{% endif %}">
-                        {{ detection.object_type }}
+                    <span class="px-2 py-1 text-xs rounded-full bg-gray-800 text-white">
+                        ID: {{ detection.id }}
                     </span>
                 </div>
                 <div class="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-3">
@@ -97,9 +98,13 @@
             </div>
             <div class="p-4">
                 <h3 class="font-medium text-secondary-900">{{ detection.camera.name }}</h3>
-                <div class="flex items-center justify-between mt-2">
-                    <p class="text-sm text-secondary-500">Уверенность: {{ "%.0f"|format(detection.confidence) }}%</p>
-                    <button class="text-primary-600 hover:text-primary-800 text-sm font-medium">Подробнее</button>
+                <div class="mt-2 space-y-1">
+                    <p class="text-sm text-secondary-500">Уверенность: {{ "%.0f"|format(detection.confidence * 100) }}%</p>
+                    <p class="text-xs text-secondary-400">Координаты: ({{ detection.bbox_x1 }}, {{ detection.bbox_y1 }}) - ({{ detection.bbox_x2 }}, {{ detection.bbox_y2 }})</p>
+                </div>
+                <div class="flex items-center justify-between mt-3">
+                    <span class="text-xs text-secondary-400">Размер: {{ detection.bbox_x2 - detection.bbox_x1 }}x{{ detection.bbox_y2 - detection.bbox_y1 }}</span>
+                    <a href="{{ url_for('main.detections_page') }}" class="text-primary-600 hover:text-primary-800 text-sm font-medium">Подробнее</a>
                 </div>
             </div>
         </div>

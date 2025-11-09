@@ -2,7 +2,7 @@ services:
   yolo-sentinel:
     build:
       context: .
-      dockerfile: Dockerfile.minimal
+      dockerfile: Dockerfile
     ports:
       - "5000:5000"
     volumes:

@@ -102,21 +102,17 @@
             </thead>
             <tbody class="bg-white divide-y divide-gray-200" id="detections-table">
                 {% for detection in detections %}
-                <tr class="hover:bg-gray-50 detection-row" data-object-type="{{ detection.object_type }}" data-camera="{{ detection.camera.name }}">
+                <tr class="hover:bg-gray-50 detection-row" data-object-type="{{ detection.object_type }}" data-camera="{{ detection.camera.name }}" data-id="{{ detection.id }}">
                     <td class="px-6 py-4 whitespace-nowrap">
                         <div class="flex items-center">
                             <div class="flex-shrink-0 h-10 w-10">
-                                {% if detection.image_url %}
-                                <img class="h-10 w-10 rounded-full" src="{{ detection.image_url }}" alt="Обнаружение">
-                                {% else %}
                                 <div class="h-10 w-10 rounded-full bg-gray-200 flex items-center justify-center">
-                                    <i data-feather="image" class="w-5 h-5 text-gray-400"></i>
+                                    <i data-feather="target" class="w-5 h-5 text-gray-400"></i>
                                 </div>
-                                {% endif %}
                             </div>
                             <div class="ml-4">
                                 <div class="text-sm font-medium text-gray-900">{{ detection.object_type }}</div>
-                                <div class="text-sm text-gray-500">{{ detection.camera.name }}</div>
+                                <div class="text-sm text-gray-500">ID: {{ detection.id }}</div>
                             </div>
                         </div>
                     </td>
@@ -129,16 +125,21 @@
                         <div class="text-sm text-gray-500">{{ detection.timestamp.strftime('%A') }}</div>
                     </td>
                     <td class="px-6 py-4 whitespace-nowrap">
-                        <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full {% if detection.confidence >= 90 %}bg-green-100 text-green-800{% elif detection.confidence >= 70 %}bg-yellow-100 text-yellow-800{% else %}bg-red-100 text-red-800{% endif %}">
-                            {{ "%.0f"|format(detection.confidence) }}%
-                        </span>
+                        <div class="text-sm text-gray-900">
+                            <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full {% if detection.confidence >= 0.9 %}bg-green-100 text-green-800{% elif detection.confidence >= 0.7 %}bg-yellow-100 text-yellow-800{% else %}bg-red-100 text-red-800{% endif %}">
+                                {{ "%.0f"|format(detection.confidence * 100) }}%
+                            </span>
+                        </div>
+                        <div class="text-xs text-gray-500 mt-1">
+                            Координаты: ({{ detection.bbox_x1 }}, {{ detection.bbox_y1 }}) - ({{ detection.bbox_x2 }}, {{ detection.bbox_y2 }})
+                        </div>
                     </td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                         <div class="flex space-x-2">
-                            <button class="text-primary-600 hover:text-primary-900" onclick="viewDetection({{ detection.id }})">
+                            <button class="text-primary-600 hover:text-primary-900" onclick="viewDetection({{ detection.id }})" title="Просмотр деталей">
                                 <i data-feather="eye" class="w-4 h-4"></i>
                             </button>
-                            <button class="text-red-600 hover:text-red-900" onclick="deleteDetection({{ detection.id }})">
+                            <button class="text-red-600 hover:text-red-900" onclick="deleteDetection({{ detection.id }})" title="Удалить">
                                 <i data-feather="trash-2" class="w-4 h-4"></i>
                             </button>
                         </div>
@@ -157,6 +158,28 @@
 </div>
 {% endif %}
 {% endblock %}
+
+{# Модальное окно просмотра детекции #}
+<div id="detectionImageModal" class="fixed inset-0 z-50 hidden">
+    <div class="absolute inset-0 bg-black/70" data-close="detection-image-modal"></div>
+    <div class="absolute inset-0 flex items-center justify-center p-4">
+        <div class="relative w-full max-w-5xl bg-white rounded-lg shadow-xl overflow-hidden">
+            <div class="flex items-center justify-between px-4 py-3 border-b">
+                <h5 class="text-lg font-semibold">Просмотр обнаружения</h5>
+                <button class="text-gray-500 hover:text-gray-700" id="closeDetectionModalBtn" aria-label="Закрыть">✕</button>
+            </div>
+            <div class="p-4">
+                <div class="w-full flex items-center justify-center">
+                    <img id="detectionModalImage" src="" alt="Detection Image" class="max-h-[70vh] w-auto object-contain">
+                </div>
+                <div id="detectionImageInfo" class="mt-4 text-sm text-gray-700"></div>
+            </div>
+            <div class="flex items-center justify-end px-4 py-3 border-t bg-gray-50">
+                <button type="button" class="px-3 py-2 rounded-md bg-gray-800 text-white hover:bg-black" id="closeDetectionFooterBtn">Закрыть</button>
+            </div>
+        </div>
+    </div>
+    </div>
 
 {% block extra_scripts %}
 <script>
@@ -200,7 +223,60 @@ function clearFilters() {
 }
 
 function viewDetection(detectionId) {
-    showNotification('Функция просмотра в разработке', 'info');
+    try {
+        // Загружаем данные детекции через API
+        fetch(`/api/detections/${detectionId}`)
+            .then(r => r.json())
+            .then(data => {
+                if (!data.success || !data.detection) {
+                    showNotification('Обнаружение не найдено', 'error');
+                    return;
+                }
+                
+                const det = data.detection;
+                const modal = document.getElementById('detectionImageModal');
+                const img = document.getElementById('detectionModalImage');
+                const info = document.getElementById('detectionImageInfo');
+                
+                // Пытаемся найти изображение в SavedImage
+                const apiViewUrl = `/api/detections/${detectionId}/view`;
+                img.src = apiViewUrl;
+                img.onerror = function() {
+                    this.onerror = null;
+                    // Если изображение недоступно, показываем только информацию
+                    img.style.display = 'none';
+                };
+                img.onload = function() {
+                    img.style.display = 'block';
+                };
+                
+                info.innerHTML = `
+                    <div class="space-y-2">
+                        <div class="flex flex-wrap items-center gap-4">
+                            <span class="font-medium text-lg">${det.object_type || 'Объект'}</span>
+                            <span class="px-2 py-1 rounded bg-gray-100">ID: ${det.id}</span>
+                            <span class="px-2 py-1 rounded bg-blue-100 text-blue-800">Камера: ${det.camera_name || ''}</span>
+                        </div>
+                        <div class="text-sm text-gray-600">
+                            <div><strong>Время:</strong> ${det.timestamp}</div>
+                            <div><strong>Уверенность:</strong> ${(det.confidence * 100).toFixed(1)}%</div>
+                            <div><strong>Координаты:</strong> (${det.bbox_x1}, ${det.bbox_y1}) - (${det.bbox_x2}, ${det.bbox_y2})</div>
+                            <div><strong>Размер:</strong> ${det.bbox_x2 - det.bbox_x1} x ${det.bbox_y2 - det.bbox_y1} пикселей</div>
+                            ${det.is_suspicious ? '<div class="text-red-600 font-semibold">⚠ Подозрительный объект</div>' : ''}
+                        </div>
+                    </div>
+                `;
+                
+                modal.classList.remove('hidden');
+            })
+            .catch(e => {
+                console.error(e);
+                showNotification('Ошибка загрузки данных обнаружения', 'error');
+            });
+    } catch (e) {
+        console.error(e);
+        showNotification('Не удалось открыть обнаружение', 'error');
+    }
 }
 
 function deleteDetection(detectionId) {
@@ -208,5 +284,16 @@ function deleteDetection(detectionId) {
         showNotification('Функция удаления в разработке', 'info');
     }
 }
+
+// Закрытие модального окна
+document.getElementById('closeDetectionModalBtn')?.addEventListener('click', () => {
+    document.getElementById('detectionImageModal').classList.add('hidden');
+});
+document.getElementById('closeDetectionFooterBtn')?.addEventListener('click', () => {
+    document.getElementById('detectionImageModal').classList.add('hidden');
+});
+document.querySelector('#detectionImageModal [data-close="detection-image-modal"]')?.addEventListener('click', () => {
+    document.getElementById('detectionImageModal').classList.add('hidden');
+});
 </script>
 {% endblock %}

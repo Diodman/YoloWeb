@@ -1,0 +1,43 @@
+variables:
+  py: python -u
+
+sparklines:
+  - title: Total detections (last 10s)
+    rate-ms: 1000
+    scale: 0
+    sample: $py tools/yolo_metrics.py total --seconds 10
+  - title: People (last 30s)
+    rate-ms: 1500
+    scale: 0
+    sample: $py tools/yolo_metrics.py people --seconds 30
+  - title: Vehicles (last 30s)
+    rate-ms: 1500
+    scale: 0
+    sample: $py tools/yolo_metrics.py vehicles --seconds 30
+
+textboxes:
+  - title: Last detections
+    rate-ms: 2000
+    border: true
+    sample: $py tools/yolo_metrics.py last --limit 12
+  - title: Per-camera counts (last 60s)
+    rate-ms: 3000
+    border: true
+    sample: $py tools/yolo_metrics.py per-camera --seconds 60
+
+# Optional: if you know exact camera IDs, uncomment and adjust for a barchart view
+# barcharts:
+#   - title: Detections per camera (last 60s)
+#     rate-ms: 3000
+#     scale: 0
+#     items:
+#       - label: cam 1
+#         sample: $py tools/yolo_metrics.py total --seconds 60 --camera 1
+#       - label: cam 2
+#         sample: $py tools/yolo_metrics.py total --seconds 60 --camera 2
+
+
+
+
+
+

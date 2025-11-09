@@ -85,6 +85,9 @@ def saved_images_page():
         Camera.user_id == current_user.id
     ).order_by(SavedImage.timestamp.desc()).limit(50).all()
     
+    # Список камер для фильтрации
+    cameras = Camera.query.filter_by(user_id=current_user.id).all()
+    
     # Статистика
     stats = {
         'total_images': len(saved_images),
@@ -95,6 +98,7 @@ def saved_images_page():
     
     return render_template('saved_images.html', 
                          saved_images=saved_images, 
+                         cameras=cameras,
                          stats=stats)
 
 @main_bp.route('/alerts')
