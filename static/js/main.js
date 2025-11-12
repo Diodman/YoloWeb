@@ -184,11 +184,15 @@ async function updateStats() {
 function updateStatsDisplay(stats) {
     const activeCamerasElement = document.querySelector('[data-stat="active-cameras"]');
     const detectionsTodayElement = document.querySelector('[data-stat="detections-today"]');
+    const peopleTodayElement = document.querySelector('[data-stat="people-today"]');
+    const vehiclesTodayElement = document.querySelector('[data-stat="vehicles-today"]');
     const alertsTodayElement = document.querySelector('[data-stat="alerts-today"]');
     const videoExportsElement = document.querySelector('[data-stat="video-exports"]');
     
     if (activeCamerasElement) activeCamerasElement.textContent = stats.active_cameras;
     if (detectionsTodayElement) detectionsTodayElement.textContent = stats.detections_today;
+    if (peopleTodayElement) peopleTodayElement.textContent = stats.people_count_today || 0;
+    if (vehiclesTodayElement) vehiclesTodayElement.textContent = stats.vehicles_count_today || 0;
     if (alertsTodayElement) alertsTodayElement.textContent = stats.alerts_today;
     if (videoExportsElement) videoExportsElement.textContent = stats.video_exports;
 }

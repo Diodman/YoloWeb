@@ -41,28 +41,109 @@
     <div class="bg-white rounded-lg shadow p-6 hover-lift">
         <div class="flex items-center justify-between">
             <div>
-                <p class="text-sm font-medium text-secondary-600">Предупреждения</p>
-                <p class="text-3xl font-bold text-secondary-900 mt-2" data-stat="alerts-today">{{ stats.alerts_today }}</p>
-                {% if stats.alerts_today > 0 %}
-                <p class="text-xs text-orange-600 mt-1">⚠️ Требует внимания</p>
-                {% else %}
-                <p class="text-xs text-green-600 mt-1">✓ Все в порядке</p>
-                {% endif %}
+                <p class="text-sm font-medium text-secondary-600">Люди сегодня</p>
+                <p class="text-3xl font-bold text-secondary-900 mt-2" data-stat="people-today">{{ stats.people_count_today }}</p>
+                <p class="text-xs text-purple-600 mt-1">👤 За сутки</p>
             </div>
-            <div class="p-3 rounded-full bg-red-50 text-red-600">
-                <i data-feather="bell" class="w-6 h-6"></i>
+            <div class="p-3 rounded-full bg-purple-50 text-purple-600">
+                <i data-feather="user" class="w-6 h-6"></i>
             </div>
         </div>
     </div>
     <div class="bg-white rounded-lg shadow p-6 hover-lift">
         <div class="flex items-center justify-between">
             <div>
-                <p class="text-sm font-medium text-secondary-600">Экспорт видео</p>
-                <p class="text-3xl font-bold text-secondary-900 mt-2" data-stat="video-exports">{{ stats.video_exports }}</p>
-                <p class="text-xs text-gray-500 mt-1">Функция в разработке</p>
+                <p class="text-sm font-medium text-secondary-600">Транспорт сегодня</p>
+                <p class="text-3xl font-bold text-secondary-900 mt-2" data-stat="vehicles-today">{{ stats.vehicles_count_today }}</p>
+                <p class="text-xs text-green-600 mt-1">🚗 За сутки</p>
             </div>
-            <div class="p-3 rounded-full bg-purple-50 text-purple-600">
-                <i data-feather="film" class="w-6 h-6"></i>
+            <div class="p-3 rounded-full bg-green-50 text-green-600">
+                <i data-feather="truck" class="w-6 h-6"></i>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Метрики производительности системы -->
+<div class="mb-8">
+    <div class="flex items-center justify-between mb-4">
+        <h2 class="text-xl font-semibold text-secondary-900">Аналитика работы модели</h2>
+        <span class="text-sm text-secondary-500" id="metrics-update-time">Обновление...</span>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <!-- CPU -->
+        <div class="bg-white rounded-lg shadow p-6">
+            <div class="flex items-center justify-between mb-4">
+                <div>
+                    <p class="text-sm font-medium text-secondary-600">Нагрузка на ЦПУ</p>
+                    <p class="text-3xl font-bold text-secondary-900 mt-2" id="cpu-percent">-</p>
+                </div>
+                <div class="p-3 rounded-full bg-blue-50 text-blue-600">
+                    <i data-feather="cpu" class="w-6 h-6"></i>
+                </div>
+            </div>
+            <div class="w-full bg-gray-200 rounded-full h-2.5">
+                <div class="bg-blue-600 h-2.5 rounded-full transition-all duration-300" id="cpu-bar" style="width: 0%"></div>
+            </div>
+            <div class="mt-2 text-xs text-secondary-500">
+                <span id="cpu-info">Ядер: -</span>
+            </div>
+        </div>
+        
+        <!-- RAM -->
+        <div class="bg-white rounded-lg shadow p-6">
+            <div class="flex items-center justify-between mb-4">
+                <div>
+                    <p class="text-sm font-medium text-secondary-600">Нагрузка на ОЗУ</p>
+                    <p class="text-3xl font-bold text-secondary-900 mt-2" id="ram-percent">-</p>
+                </div>
+                <div class="p-3 rounded-full bg-green-50 text-green-600">
+                    <i data-feather="hard-drive" class="w-6 h-6"></i>
+                </div>
+            </div>
+            <div class="w-full bg-gray-200 rounded-full h-2.5">
+                <div class="bg-green-600 h-2.5 rounded-full transition-all duration-300" id="ram-bar" style="width: 0%"></div>
+            </div>
+            <div class="mt-2 text-xs text-secondary-500">
+                <span id="ram-info">Использовано: - / - GB</span>
+            </div>
+        </div>
+        
+        <!-- GPU -->
+        <div class="bg-white rounded-lg shadow p-6">
+            <div class="flex items-center justify-between mb-4">
+                <div>
+                    <p class="text-sm font-medium text-secondary-600">Нагрузка на GPU</p>
+                    <p class="text-3xl font-bold text-secondary-900 mt-2" id="gpu-percent">-</p>
+                </div>
+                <div class="p-3 rounded-full bg-purple-50 text-purple-600">
+                    <i data-feather="zap" class="w-6 h-6"></i>
+                </div>
+            </div>
+            <div class="w-full bg-gray-200 rounded-full h-2.5">
+                <div class="bg-purple-600 h-2.5 rounded-full transition-all duration-300" id="gpu-bar" style="width: 0%"></div>
+            </div>
+            <div class="mt-2 text-xs text-secondary-500">
+                <span id="gpu-info">Не доступен</span>
+            </div>
+        </div>
+        
+        <!-- Disk -->
+        <div class="bg-white rounded-lg shadow p-6">
+            <div class="flex items-center justify-between mb-4">
+                <div>
+                    <p class="text-sm font-medium text-secondary-600">Нагрузка на память</p>
+                    <p class="text-3xl font-bold text-secondary-900 mt-2" id="disk-percent">-</p>
+                </div>
+                <div class="p-3 rounded-full bg-yellow-50 text-yellow-600">
+                    <i data-feather="database" class="w-6 h-6"></i>
+                </div>
+            </div>
+            <div class="w-full bg-gray-200 rounded-full h-2.5">
+                <div class="bg-yellow-600 h-2.5 rounded-full transition-all duration-300" id="disk-bar" style="width: 0%"></div>
+            </div>
+            <div class="mt-2 text-xs text-secondary-500">
+                <span id="disk-info">Использовано: - / - GB</span>
             </div>
         </div>
     </div>
@@ -137,4 +218,101 @@
         </ul>
     </div>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+// Обновление метрик производительности
+async function updateSystemMetrics() {
+    try {
+        const response = await fetch('/api/system-metrics');
+        if (response.ok) {
+            const data = await response.json();
+            if (data.success) {
+                // CPU
+                const cpuPercent = data.cpu.percent;
+                document.getElementById('cpu-percent').textContent = cpuPercent + '%';
+                document.getElementById('cpu-bar').style.width = cpuPercent + '%';
+                document.getElementById('cpu-info').textContent = `Ядер: ${data.cpu.count}${data.cpu.frequency_mhz ? ` | ${data.cpu.frequency_mhz} MHz` : ''}`;
+                
+                // RAM
+                const ramPercent = data.ram.percent;
+                document.getElementById('ram-percent').textContent = ramPercent + '%';
+                document.getElementById('ram-bar').style.width = ramPercent + '%';
+                document.getElementById('ram-info').textContent = `Использовано: ${data.ram.used_gb} / ${data.ram.total_gb} GB`;
+                
+                // GPU
+                if (data.gpu.available) {
+                    const gpuPercent = data.gpu.memory_percent || 0;
+                    document.getElementById('gpu-percent').textContent = gpuPercent + '%';
+                    document.getElementById('gpu-bar').style.width = gpuPercent + '%';
+                    document.getElementById('gpu-info').textContent = `${data.gpu.name || 'GPU'} | ${data.gpu.memory_reserved_gb || 0} / ${data.gpu.memory_total_gb || 0} GB`;
+                } else {
+                    document.getElementById('gpu-percent').textContent = 'N/A';
+                    document.getElementById('gpu-bar').style.width = '0%';
+                    document.getElementById('gpu-info').textContent = data.gpu.message || 'Не доступен';
+                }
+                
+                // Disk
+                const diskPercent = data.disk.percent;
+                document.getElementById('disk-percent').textContent = diskPercent + '%';
+                document.getElementById('disk-bar').style.width = diskPercent + '%';
+                document.getElementById('disk-info').textContent = `Использовано: ${data.disk.used_gb} / ${data.disk.total_gb} GB`;
+                
+                // Время обновления
+                const now = new Date();
+                document.getElementById('metrics-update-time').textContent = `Обновлено: ${now.toLocaleTimeString()}`;
+                
+                // Обновляем иконки feather
+                if (typeof feather !== 'undefined') {
+                    feather.replace();
+                }
+            }
+        }
+    } catch (error) {
+        console.error('Error updating system metrics:', error);
+    }
+}
+
+// Обновление статистики с учетом счетчиков за сутки
+async function updateStats() {
+    try {
+        const response = await fetch('/api/stats');
+        if (response.ok) {
+            const stats = await response.json();
+            updateStatsDisplay(stats);
+        }
+    } catch (error) {
+        console.error('Error updating stats:', error);
+    }
+}
+
+// Обновление отображения статистики
+function updateStatsDisplay(stats) {
+    const activeCamerasElement = document.querySelector('[data-stat="active-cameras"]');
+    const detectionsTodayElement = document.querySelector('[data-stat="detections-today"]');
+    const peopleTodayElement = document.querySelector('[data-stat="people-today"]');
+    const vehiclesTodayElement = document.querySelector('[data-stat="vehicles-today"]');
+    const alertsTodayElement = document.querySelector('[data-stat="alerts-today"]');
+    const videoExportsElement = document.querySelector('[data-stat="video-exports"]');
+    
+    if (activeCamerasElement) activeCamerasElement.textContent = stats.active_cameras;
+    if (detectionsTodayElement) detectionsTodayElement.textContent = stats.detections_today;
+    if (peopleTodayElement) peopleTodayElement.textContent = stats.people_count_today || 0;
+    if (vehiclesTodayElement) vehiclesTodayElement.textContent = stats.vehicles_count_today || 0;
+    if (alertsTodayElement) alertsTodayElement.textContent = stats.alerts_today;
+    if (videoExportsElement) videoExportsElement.textContent = stats.video_exports;
+}
+
+// Инициализация обновлений
+document.addEventListener('DOMContentLoaded', function() {
+    // Обновляем метрики сразу и затем каждые 5 секунд
+    updateSystemMetrics();
+    setInterval(updateSystemMetrics, 5000);
+    
+    // Обновляем статистику каждые 30 секунд
+    updateStats();
+    setInterval(updateStats, 30000);
+});
+</script>
 {% endblock %}

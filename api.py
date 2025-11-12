@@ -242,22 +242,29 @@ def api_start_camera(camera_id):
         
         if is_youtube:
             # Для YouTube используем новый детектор стримов
+            from flask import current_app
+            app_context = current_app.app_context()
+            print(f"[DEBUG] Starting YouTube detection with app_context for camera {camera_id}")
             success = youtube_stream_detector.start_youtube_detection(
                 camera_id=camera_id,
                 youtube_url=camera.stream_url,
                 user_id=current_user.id,
                 db=db,
-                Detection=Detection
+                Detection=Detection,
+                app_context=app_context
             )
         else:
             # Для обычных камер используем фоновую детекцию
+            from flask import current_app
+            app_context = current_app.app_context()
             success = background_detector.start_background_detection(
                 camera_id=camera_id,
                 camera_url=camera.stream_url or 0,
                 user_id=current_user.id,
                 db=db,
                 Detection=Detection,
-                Camera=Camera
+                Camera=Camera,
+                app_context=app_context
             )
         
         if success:
@@ -649,22 +656,22 @@ def api_get_camera_detection_stats(camera_id):
         # Получаем статистику из серверного процессора
         stats = server_processor.get_camera_detection_summary(camera_id)
         
-        # Получаем статистику из базы данных за последние 24 часа
+        # Получаем статистику из базы данных за текущие сутки (с начала дня)
         from datetime import datetime, timedelta
-        yesterday = datetime.now() - timedelta(days=1)
+        today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
         
         db_stats = db.session.query(
             Detection.object_type,
             db.func.count(Detection.id).label('count')
         ).filter(
             Detection.camera_id == camera_id,
-            Detection.timestamp >= yesterday
+            Detection.timestamp >= today_start
         ).group_by(Detection.object_type).all()
         
         db_summary = {
             'total_detections_24h': sum(row.count for row in db_stats),
-            'people_count_24h': sum(row.count for row in db_stats if row.object_type == 'person'),
-            'vehicles_count_24h': sum(row.count for row in db_stats if row.object_type in ['car', 'truck', 'bus', 'motorcycle', 'bicycle']),
+            'people_count_24h': sum(row.count for row in db_stats if row.object_type.lower() in ['person', 'человек']),
+            'vehicles_count_24h': sum(row.count for row in db_stats if row.object_type.lower() in ['vehicle', 'car', 'truck', 'bus', 'motorcycle', 'bicycle', 'автомобиль', 'транспорт']),
             'detection_types_24h': {row.object_type: row.count for row in db_stats}
         }
         
@@ -688,9 +695,9 @@ def api_get_overall_detection_stats():
         cameras = Camera.query.filter_by(user_id=current_user.id).all()
         camera_ids = [c.id for c in cameras]
         
-        # Получаем статистику из базы данных за последние 24 часа
+        # Получаем статистику из базы данных за текущие сутки (с начала дня)
         from datetime import datetime, timedelta
-        yesterday = datetime.now() - timedelta(days=1)
+        today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
         
         total_stats = {
             'total_cameras': len(cameras),
@@ -708,15 +715,15 @@ def api_get_overall_detection_stats():
                 db.func.count(Detection.id).label('count')
             ).filter(
                 Detection.camera_id == camera.id,
-                Detection.timestamp >= yesterday
+                Detection.timestamp >= today_start
             ).group_by(Detection.object_type).all()
             
             camera_summary = {
                 'camera_name': camera.name,
                 'status': camera.status,
                 'total_detections': sum(row.count for row in camera_stats),
-                'people_count': sum(row.count for row in camera_stats if row.object_type == 'person'),
-                'vehicles_count': sum(row.count for row in camera_stats if row.object_type in ['car', 'truck', 'bus', 'motorcycle', 'bicycle']),
+                'people_count': sum(row.count for row in camera_stats if row.object_type.lower() in ['person', 'человек']),
+                'vehicles_count': sum(row.count for row in camera_stats if row.object_type.lower() in ['vehicle', 'car', 'truck', 'bus', 'motorcycle', 'bicycle', 'автомобиль', 'транспорт']),
                 'detection_types': {row.object_type: row.count for row in camera_stats}
             }
             

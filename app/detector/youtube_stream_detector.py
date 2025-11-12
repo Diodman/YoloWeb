@@ -76,7 +76,7 @@ class YouTubeStreamDetector:
             print(f"[ERROR] Cannot get stream URL: {e}")
             return None
     
-    def start_youtube_detection(self, camera_id, youtube_url, user_id, db=None, Detection=None):
+    def start_youtube_detection(self, camera_id, youtube_url, user_id, db=None, Detection=None, app_context=None):
         """Запуск детекции для YouTube стрима"""
         video_id = self.extract_video_id(youtube_url)
         if not video_id:
@@ -94,14 +94,18 @@ class YouTubeStreamDetector:
                 print(f"[ERROR] Cannot get stream URL for video {video_id}")
                 return False
             
-            # Получаем контекст приложения для передачи в поток (если доступен)
-            app_context = None
-            try:
-                from flask import has_app_context, current_app
-                if has_app_context():
-                    app_context = current_app.app_context()
-            except:
-                pass
+            # Получаем контекст приложения для передачи в поток (если не передан)
+            if app_context is None:
+                try:
+                    from flask import has_app_context, current_app
+                    if has_app_context():
+                        app_context = current_app.app_context()
+                        print(f"[DEBUG] Created app_context from current_app for camera {camera_id}")
+                except Exception as e:
+                    print(f"[DEBUG] Cannot get app_context from current_app: {e}")
+                    app_context = None
+            else:
+                print(f"[DEBUG] Using provided app_context for camera {camera_id}")
             
             # Создаем поток для обработки YouTube
             thread = threading.Thread(
@@ -123,6 +127,8 @@ class YouTubeStreamDetector:
                 'Detection': Detection,
                 'app_context': app_context
             }
+            
+            print(f"[DEBUG] Saved db and Detection for camera {camera_id}: db={db is not None}, Detection={Detection is not None}, app_context={app_context is not None}")
             
             self.stream_threads[camera_id] = thread
             thread.start()
@@ -165,8 +171,18 @@ class YouTubeStreamDetector:
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)  # Устанавливаем разрешение
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
             
+            # Убеждаемся, что db и Detection сохранены в active_streams
+            if camera_id in self.active_streams:
+                if 'db' not in self.active_streams[camera_id] or self.active_streams[camera_id]['db'] is None:
+                    self.active_streams[camera_id]['db'] = db
+                    print(f"[INFO] Restored db for camera {camera_id}")
+                if 'Detection' not in self.active_streams[camera_id] or self.active_streams[camera_id]['Detection'] is None:
+                    self.active_streams[camera_id]['Detection'] = Detection
+                    print(f"[INFO] Restored Detection for camera {camera_id}")
+            
             self.active_streams[camera_id]['status'] = 'active'
             print(f"[OK] YouTube stream {camera_id} active")
+            print(f"[INFO] Camera {camera_id} stream info: db={db is not None}, Detection={Detection is not None}, app_context={app_context is not None}")
             
             while self.active_streams[camera_id]['status'] == 'active':
                 try:
@@ -189,21 +205,27 @@ class YouTubeStreamDetector:
                     
                     # Выполняем детекцию каждые N кадров (уменьшили интервал для более частой детекции)
                     if frame_count % max(1, self.detection_interval // 2) == 0:
+                        # Получаем актуальные db и Detection из stream_info (они могут быть обновлены)
+                        stream_info = self.active_streams.get(camera_id, {})
+                        current_db = stream_info.get('db', db)
+                        current_Detection = stream_info.get('Detection', Detection)
+                        current_app_context = stream_info.get('app_context', app_context)
+                        
                         # Используем контекст приложения для работы с БД
-                        if app_context:
-                            with app_context:
-                                detections = self._process_frame_detection(camera_id, frame, user_id, db, Detection)
+                        if current_app_context:
+                            with current_app_context:
+                                detections = self._process_frame_detection(camera_id, frame, user_id, current_db, current_Detection)
                         else:
                             # Fallback - создаем новый контекст если не передан
                             try:
                                 from flask import current_app
                                 with current_app.app_context():
-                                    detections = self._process_frame_detection(camera_id, frame, user_id, db, Detection)
+                                    detections = self._process_frame_detection(camera_id, frame, user_id, current_db, current_Detection)
                             except RuntimeError:
                                 from app import create_app
                                 app = create_app()
                                 with app.app_context():
-                                    detections = self._process_frame_detection(camera_id, frame, user_id, db, Detection)
+                                    detections = self._process_frame_detection(camera_id, frame, user_id, current_db, current_Detection)
                         
                         if detections:
                             detection_count += len(detections)
@@ -263,12 +285,23 @@ class YouTubeStreamDetector:
                     db = stream_info.get('db')
                     Detection = stream_info.get('Detection')
                     
+                    # ВАЖНО: Всегда логируем, даже если DEBUG отключен
+                    print(f"[INFO] Stream info for camera {camera_id}: db={db is not None}, Detection={Detection is not None}")
+                    print(f"[INFO] Stream info keys: {list(stream_info.keys())}")
+                    
                     if db and Detection:
                         try:
+                            print(f"[INFO] Saving {len(filtered_detections)} detections to database for camera {camera_id}")
                             self._save_detections(camera_id, filtered_detections, user_id, frame, db, Detection)
+                            print(f"[INFO] Successfully saved {len(filtered_detections)} detections for camera {camera_id}")
                         except Exception as e:
-                            print(f"[WARNING] Cannot save detections to database: {e}")
+                            print(f"[ERROR] Cannot save detections to database: {e}")
+                            import traceback
+                            traceback.print_exc()
                             # Продолжаем работу без сохранения в БД
+                    else:
+                        print(f"[ERROR] db or Detection is None for camera {camera_id}! db={db}, Detection={Detection}")
+                        print(f"[ERROR] Cannot save {len(filtered_detections)} detections - database objects not available!")
                     
                     # Обновляем информацию о последней детекции
                     self.active_streams[camera_id]['last_detection'] = {
@@ -310,20 +343,27 @@ class YouTubeStreamDetector:
             from flask import current_app
             import traceback
             
+            print(f"[DEBUG] _save_detections called for camera {camera_id} with {len(detections)} detections")
+            
             # Получаем app_context из stream_info если он сохранен
             stream_info = self.active_streams.get(camera_id, {})
             app_context = stream_info.get('app_context')
             
+            print(f"[DEBUG] app_context available: {app_context is not None}")
+            
             # Используем контекст приложения
             if app_context:
+                print(f"[DEBUG] Using saved app_context for camera {camera_id}")
                 with app_context:
                     self._do_save_detections(camera_id, detections, user_id, frame, db, Detection)
             else:
                 # Fallback на current_app (может не работать в потоке)
                 try:
+                    print(f"[DEBUG] Trying to use current_app.app_context() for camera {camera_id}")
                     with current_app.app_context():
                         self._do_save_detections(camera_id, detections, user_id, frame, db, Detection)
-                except RuntimeError:
+                except RuntimeError as e:
+                    print(f"[DEBUG] current_app failed, creating new app context: {e}")
                     # Если нет активного контекста, создаем новый из app
                     from app import create_app
                     app = create_app()
@@ -335,33 +375,44 @@ class YouTubeStreamDetector:
             import traceback
             traceback.print_exc()
             try:
-                db.session.rollback()
-            except:
-                pass
+                if db:
+                    db.session.rollback()
+            except Exception as rollback_error:
+                print(f"[ERROR] Rollback error: {rollback_error}")
     
     def _do_save_detections(self, camera_id, detections, user_id, frame, db, Detection):
         """Фактическое сохранение детекций в контексте приложения"""
-        # Сохраняем только координаты, тип, время, дату, камеру и id (без изображений)
-        for detection in detections:
-            bbox = detection.get('bbox', [0, 0, 0, 0])
-            # Создаем запись детекции
-            detection_record = Detection(
-                object_type=detection['class_name'],
-                confidence=detection['confidence'],
-                timestamp=detection.get('timestamp', datetime.now()),
-                image_url=None,  # Не сохраняем изображение
-                camera_id=camera_id,
-                bbox_x1=int(bbox[0]),
-                bbox_y1=int(bbox[1]),
-                bbox_x2=int(bbox[2]),
-                bbox_y2=int(bbox[3]),
-                is_suspicious=detection.get('is_suspicious', False)
-            )
+        try:
+            print(f"[DEBUG] _do_save_detections: saving {len(detections)} detections for camera {camera_id}")
+            # Сохраняем только координаты, тип, время, дату, камеру и id (без изображений)
+            for i, detection in enumerate(detections):
+                bbox = detection.get('bbox', [0, 0, 0, 0])
+                # Создаем запись детекции
+                detection_record = Detection(
+                    object_type=detection['class_name'],
+                    confidence=float(detection['confidence']),
+                    timestamp=detection.get('timestamp', datetime.now()),
+                    image_url=None,  # Не сохраняем изображение
+                    camera_id=camera_id,
+                    bbox_x1=int(bbox[0]),
+                    bbox_y1=int(bbox[1]),
+                    bbox_x2=int(bbox[2]),
+                    bbox_y2=int(bbox[3]),
+                    is_suspicious=detection.get('is_suspicious', False)
+                )
+                
+                db.session.add(detection_record)
+                if (i + 1) % 10 == 0:
+                    print(f"[DEBUG] Added {i + 1}/{len(detections)} detection records to session")
             
-            db.session.add(detection_record)
-        
-        db.session.commit()
-        print(f"[INFO] Saved {len(detections)} detections for camera {camera_id} (coordinates only)")
+            print(f"[DEBUG] Committing {len(detections)} detections to database...")
+            db.session.commit()
+            print(f"[INFO] Successfully saved {len(detections)} detections for camera {camera_id} (coordinates only)")
+        except Exception as e:
+            print(f"[ERROR] Error in _do_save_detections: {e}")
+            import traceback
+            traceback.print_exc()
+            raise
     def _check_and_save_image(self, camera_id, frame, detections, user_id):
         """Проверка и сохранение изображения каждые 5 минут"""
         current_time = datetime.now()

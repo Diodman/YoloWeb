@@ -8,13 +8,20 @@ main_bp = Blueprint('main', __name__)
 @main_bp.route('/')
 @login_required
 def dashboard():
+    today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    
+    # Получаем детекции за сутки
+    detections_today = Detection.query.join(Camera).filter(
+        Detection.timestamp >= today_start,
+        Camera.user_id == current_user.id
+    ).all()
+    
     # Статистика
     stats = {
         'active_cameras': Camera.query.filter_by(status='active', user_id=current_user.id).count(),
-        'detections_today': Detection.query.join(Camera).filter(
-            Detection.timestamp >= datetime.now().replace(hour=0, minute=0, second=0, microsecond=0),
-            Camera.user_id == current_user.id
-        ).count(),
+        'detections_today': len(detections_today),
+        'people_count_today': len([d for d in detections_today if d.object_type.lower() in ['person', 'человек']]),
+        'vehicles_count_today': len([d for d in detections_today if d.object_type.lower() in ['vehicle', 'car', 'truck', 'bus', 'motorcycle', 'bicycle', 'автомобиль', 'транспорт']]),
         'alerts_today': 0,
         'video_exports': 0
     }
@@ -53,13 +60,31 @@ def detections_page():
         Camera.user_id == current_user.id
     ).order_by(Detection.timestamp.desc()).all()
     
-    # Статистика детекций
+    # Получаем детекции за текущие сутки (с начала дня)
+    today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    detections_today = Detection.query.join(Camera).filter(
+        Camera.user_id == current_user.id,
+        Detection.timestamp >= today_start
+    ).all()
+    
+    # Статистика детекций (всего) - используем case-insensitive сравнение
     detection_stats = {
         'total_detections': len(detections),
-        'people_count': len([d for d in detections if d.object_type == 'Person']),
-        'vehicles_count': len([d for d in detections if d.object_type == 'Vehicle']),
+        'people_count': len([d for d in detections if d.object_type.lower() in ['person', 'человек']]),
+        'vehicles_count': len([d for d in detections if d.object_type.lower() in ['vehicle', 'car', 'truck', 'bus', 'motorcycle', 'bicycle', 'автомобиль', 'транспорт']]),
         'avg_confidence': sum(d.confidence for d in detections) / len(detections) if detections else 0
     }
+    
+    # Статистика детекций за сутки - используем case-insensitive сравнение
+    detection_stats_today = {
+        'total_detections_today': len(detections_today),
+        'people_count_today': len([d for d in detections_today if d.object_type.lower() in ['person', 'человек']]),
+        'vehicles_count_today': len([d for d in detections_today if d.object_type.lower() in ['vehicle', 'car', 'truck', 'bus', 'motorcycle', 'bicycle', 'автомобиль', 'транспорт']]),
+        'avg_confidence_today': sum(d.confidence for d in detections_today) / len(detections_today) if detections_today else 0
+    }
+    
+    # Объединяем статистику
+    detection_stats.update(detection_stats_today)
     
     return render_template('detections.html', 
                          detections=detections, 

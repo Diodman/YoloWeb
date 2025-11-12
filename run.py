@@ -29,10 +29,12 @@ def main():
     # Автоматический запуск YouTube детекции
     try:
         from auto_start_youtube_simple import auto_start_youtube_detection
-        auto_start_youtube_detection()
+        auto_start_youtube_detection(app)  # Передаем app для доступа к БД
         print("[OK] YouTube детекция автоматически запущена")
     except Exception as e:
         print(f"[WARNING] Не удалось запустить YouTube детекцию: {e}")
+        import traceback
+        traceback.print_exc()
     
     print("[START] Starting YOLO Vision Sentinel...")
     print("[INFO] YOLO object detection: ENABLED")

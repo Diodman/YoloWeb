@@ -18,7 +18,7 @@ class BackgroundDetector:
         self.running = False
         self.detection_interval = 30  # Детекция каждые 30 секунд
     
-    def start_background_detection(self, camera_id, camera_url, user_id, db, Detection, Camera):
+    def start_background_detection(self, camera_id, camera_url, user_id, db, Detection, Camera, app_context=None):
         """Запуск фоновой детекции для камеры"""
         if camera_id in self.active_cameras:
             print(f"[WARNING] Background detection for camera {camera_id} already active")
@@ -28,7 +28,7 @@ class BackgroundDetector:
             # Создаем поток для фоновой детекции
             thread = threading.Thread(
                 target=self._background_detection_loop,
-                args=(camera_id, camera_url, user_id, db, Detection, Camera),
+                args=(camera_id, camera_url, user_id, db, Detection, Camera, app_context),
                 daemon=True
             )
             
@@ -37,7 +37,8 @@ class BackgroundDetector:
                 'user_id': user_id,
                 'status': 'starting',
                 'last_detection': None,
-                'detection_count': 0
+                'detection_count': 0,
+                'app_context': app_context
             }
             
             self.detection_threads[camera_id] = thread
@@ -60,10 +61,14 @@ class BackgroundDetector:
             return True
         return False
     
-    def _background_detection_loop(self, camera_id, camera_url, user_id, db, Detection, Camera):
+    def _background_detection_loop(self, camera_id, camera_url, user_id, db, Detection, Camera, app_context=None):
         """Основной цикл фоновой детекции"""
         cap = None
         detection_count = 0
+        
+        # Сохраняем контекст приложения в active_cameras
+        if app_context and camera_id in self.active_cameras:
+            self.active_cameras[camera_id]['app_context'] = app_context
         
         try:
             # Определяем тип камеры
@@ -160,31 +165,61 @@ class BackgroundDetector:
     def _save_detections(self, camera_id, detections, user_id, frame, db, Detection):
         """Сохранение детекций в базу данных"""
         try:
-            # Сохраняем только координаты, тип, время, дату, камеру и id (без изображений)
-            for detection in detections:
-                bbox = detection.get('bbox', [0, 0, 0, 0])
-                # Создаем запись детекции
-                detection_record = Detection(
-                    object_type=detection['class_name'],
-                    confidence=detection['confidence'],
-                    timestamp=detection.get('timestamp', datetime.now()),
-                    image_url=None,  # Не сохраняем изображение
-                    camera_id=camera_id,
-                    bbox_x1=int(bbox[0]),
-                    bbox_y1=int(bbox[1]),
-                    bbox_x2=int(bbox[2]),
-                    bbox_y2=int(bbox[3]),
-                    is_suspicious=detection.get('is_suspicious', False)
-                )
-                
-                db.session.add(detection_record)
+            from flask import current_app
+            import traceback
             
-            db.session.commit()
-            print(f"[INFO] Saved {len(detections)} detections for camera {camera_id} (coordinates only)")
+            # Получаем app_context из active_cameras если он сохранен
+            camera_info = self.active_cameras.get(camera_id, {})
+            app_context = camera_info.get('app_context')
+            
+            # Используем контекст приложения
+            if app_context:
+                with app_context:
+                    self._do_save_detections(camera_id, detections, user_id, frame, db, Detection)
+            else:
+                # Fallback на current_app (может не работать в потоке)
+                try:
+                    with current_app.app_context():
+                        self._do_save_detections(camera_id, detections, user_id, frame, db, Detection)
+                except RuntimeError:
+                    # Если нет активного контекста, создаем новый из app
+                    from app import create_app
+                    app = create_app()
+                    with app.app_context():
+                        self._do_save_detections(camera_id, detections, user_id, frame, db, Detection)
             
         except Exception as e:
             print(f"[ERROR] Background detection save error: {e}")
-            db.session.rollback()
+            import traceback
+            traceback.print_exc()
+            try:
+                db.session.rollback()
+            except:
+                pass
+    
+    def _do_save_detections(self, camera_id, detections, user_id, frame, db, Detection):
+        """Фактическое сохранение детекций в контексте приложения"""
+        # Сохраняем только координаты, тип, время, дату, камеру и id (без изображений)
+        for detection in detections:
+            bbox = detection.get('bbox', [0, 0, 0, 0])
+            # Создаем запись детекции
+            detection_record = Detection(
+                object_type=detection['class_name'],
+                confidence=detection['confidence'],
+                timestamp=detection.get('timestamp', datetime.now()),
+                image_url=None,  # Не сохраняем изображение
+                camera_id=camera_id,
+                bbox_x1=int(bbox[0]),
+                bbox_y1=int(bbox[1]),
+                bbox_x2=int(bbox[2]),
+                bbox_y2=int(bbox[3]),
+                is_suspicious=detection.get('is_suspicious', False)
+            )
+            
+            db.session.add(detection_record)
+        
+        db.session.commit()
+        print(f"[INFO] Saved {len(detections)} detections for camera {camera_id} (coordinates only)")
     
     def get_camera_status(self, camera_id):
         """Получение статуса фоновой детекции камеры"""
