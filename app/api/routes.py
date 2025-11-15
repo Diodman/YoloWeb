@@ -286,35 +286,123 @@ def api_system_metrics():
         ram_available_gb = memory.available / (1024**3)
         
         # GPU метрики (если доступны)
-        gpu_available = torch.cuda.is_available()
         gpu_info = {}
+        
+        # Сначала пробуем через torch.cuda
+        gpu_available = torch.cuda.is_available()
+        
         if gpu_available:
             try:
                 gpu_count = torch.cuda.device_count()
-                gpu_name = torch.cuda.get_device_name(0)
-                gpu_memory_total = torch.cuda.get_device_properties(0).total_memory / (1024**3)
-                gpu_memory_allocated = torch.cuda.memory_allocated(0) / (1024**3)
-                gpu_memory_reserved = torch.cuda.memory_reserved(0) / (1024**3)
-                gpu_memory_percent = (gpu_memory_reserved / gpu_memory_total * 100) if gpu_memory_total > 0 else 0
-                
-                gpu_info = {
-                    'available': True,
-                    'count': gpu_count,
-                    'name': gpu_name,
-                    'memory_total_gb': round(gpu_memory_total, 2),
-                    'memory_allocated_gb': round(gpu_memory_allocated, 2),
-                    'memory_reserved_gb': round(gpu_memory_reserved, 2),
-                    'memory_percent': round(gpu_memory_percent, 1)
-                }
+                if gpu_count > 0:
+                    gpu_name = torch.cuda.get_device_name(0)
+                    gpu_memory_total = torch.cuda.get_device_properties(0).total_memory / (1024**3)
+                    gpu_memory_allocated = torch.cuda.memory_allocated(0) / (1024**3)
+                    gpu_memory_reserved = torch.cuda.memory_reserved(0) / (1024**3)
+                    gpu_memory_percent = (gpu_memory_reserved / gpu_memory_total * 100) if gpu_memory_total > 0 else 0
+                    
+                    gpu_info = {
+                        'available': True,
+                        'count': gpu_count,
+                        'name': gpu_name,
+                        'memory_total_gb': round(gpu_memory_total, 2),
+                        'memory_allocated_gb': round(gpu_memory_allocated, 2),
+                        'memory_reserved_gb': round(gpu_memory_reserved, 2),
+                        'memory_percent': round(gpu_memory_percent, 1)
+                    }
+                else:
+                    gpu_info = {
+                        'available': False,
+                        'message': 'GPU устройства не найдены через PyTorch'
+                    }
             except Exception as e:
                 gpu_info = {
-                    'available': True,
-                    'error': str(e)
+                    'available': False,
+                    'message': f'Ошибка получения данных GPU через PyTorch: {str(e)}'
                 }
-        else:
+        
+        # Если torch.cuda не доступен, пробуем через nvidia-smi
+        if not gpu_available or not gpu_info.get('available', False):
+            try:
+                import subprocess
+                import json
+                import platform
+                
+                # Пробуем получить информацию через nvidia-smi
+                if platform.system() == 'Windows':
+                    result = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total,memory.used,memory.free', '--format=csv,noheader,nounits'], 
+                                          capture_output=True, text=True, timeout=5)
+                else:
+                    result = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total,memory.used,memory.free', '--format=csv,noheader,nounits'], 
+                                          capture_output=True, text=True, timeout=5)
+                
+                if result.returncode == 0 and result.stdout.strip():
+                    lines = result.stdout.strip().split('\n')
+                    if lines and lines[0]:
+                        # Парсим первую строку (первый GPU)
+                        parts = [p.strip() for p in lines[0].split(',')]
+                        if len(parts) >= 4:
+                            gpu_name = parts[0]
+                            memory_total_mb = float(parts[1])
+                            memory_used_mb = float(parts[2])
+                            memory_free_mb = float(parts[3])
+                            
+                            memory_total_gb = memory_total_mb / 1024
+                            memory_used_gb = memory_used_mb / 1024
+                            memory_percent = (memory_used_mb / memory_total_mb * 100) if memory_total_mb > 0 else 0
+                            
+                            gpu_info = {
+                                'available': True,
+                                'count': len(lines),
+                                'name': gpu_name,
+                                'memory_total_gb': round(memory_total_gb, 2),
+                                'memory_allocated_gb': round(memory_used_gb, 2),
+                                'memory_reserved_gb': round(memory_used_gb, 2),
+                                'memory_percent': round(memory_percent, 1),
+                                'source': 'nvidia-smi'
+                            }
+            except FileNotFoundError:
+                # nvidia-smi не найден
+                if not gpu_info.get('available', False):
+                    gpu_info = {
+                        'available': False,
+                        'message': 'GPU не доступен (nvidia-smi не найден, возможно CUDA драйверы не установлены)'
+                    }
+            except subprocess.TimeoutExpired:
+                if not gpu_info.get('available', False):
+                    gpu_info = {
+                        'available': False,
+                        'message': 'Таймаут при проверке GPU через nvidia-smi'
+                    }
+            except Exception as e:
+                # Если nvidia-smi не сработал, но torch.cuda тоже не доступен
+                if not gpu_info.get('available', False):
+                    # Проверяем, установлена ли CPU-only версия PyTorch
+                    try:
+                        torch_version = torch.__version__
+                        cuda_version = torch.version.cuda if hasattr(torch.version, 'cuda') else None
+                        if cuda_version is None:
+                            gpu_info = {
+                                'available': False,
+                                'message': f'GPU не доступен (установлена CPU-only версия PyTorch {torch_version}). Установите версию с поддержкой CUDA.'
+                            }
+                        else:
+                            gpu_info = {
+                                'available': False,
+                                'message': f'GPU не доступен (PyTorch {torch_version} с CUDA {cuda_version}, но CUDA устройства не обнаружены)'
+                            }
+                    except:
+                        if not gpu_info.get('available', False):
+                            gpu_info = {
+                                'available': False,
+                                'message': f'GPU не доступен. Ошибка: {str(e)}'
+                            }
+        
+        # Убеждаемся, что gpu_info всегда установлен
+        if not gpu_info or 'available' not in gpu_info:
             gpu_info = {
                 'available': False,
-                'message': 'GPU не доступен'
+                'message': 'GPU не доступен (не удалось определить статус)'
             }
         
         # Диск метрики

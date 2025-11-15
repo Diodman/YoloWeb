@@ -242,7 +242,7 @@ async function updateSystemMetrics() {
                 document.getElementById('ram-info').textContent = `Использовано: ${data.ram.used_gb} / ${data.ram.total_gb} GB`;
                 
                 // GPU
-                if (data.gpu.available) {
+                if (data.gpu && data.gpu.available && data.gpu.memory_percent !== undefined) {
                     const gpuPercent = data.gpu.memory_percent || 0;
                     document.getElementById('gpu-percent').textContent = gpuPercent + '%';
                     document.getElementById('gpu-bar').style.width = gpuPercent + '%';
@@ -250,7 +250,7 @@ async function updateSystemMetrics() {
                 } else {
                     document.getElementById('gpu-percent').textContent = 'N/A';
                     document.getElementById('gpu-bar').style.width = '0%';
-                    document.getElementById('gpu-info').textContent = data.gpu.message || 'Не доступен';
+                    document.getElementById('gpu-info').textContent = (data.gpu && data.gpu.message) ? data.gpu.message : 'Не доступен';
                 }
                 
                 // Disk
