@@ -1,5 +1,5 @@
 # Используем официальный Python образ
-FROM python:3.9-slim
+FROM python:3.9-slim-bullseye
 
 # Устанавливаем системные зависимости для OpenCV и YOLO
 RUN apt-get update && apt-get install -y \
@@ -24,12 +24,13 @@ RUN apt-get update && apt-get install -y \
     libtiff-dev \
     libatlas-base-dev \
     python3-dev \
-    python3-numpy \
     libtbb2 \
     libtbb-dev \
     libdc1394-22-dev \
     libgstreamer1.0-dev \
     libgstreamer-plugins-base1.0-dev \
+    gcc \
+    g++ \
     && rm -rf /var/lib/apt/lists/*
 
 # Устанавливаем рабочую директорию
