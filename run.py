@@ -26,13 +26,13 @@ def main():
     print(f"Максимум изображений: {Config.MAX_SAVED_IMAGES}")
     print("=" * 60)
     
-    # Автоматический запуск YouTube детекции
+    # Автоматический запуск фоновой детекции для всех активных камер
     try:
-        from auto_start_youtube_simple import auto_start_youtube_detection
-        auto_start_youtube_detection(app)  # Передаем app для доступа к БД
-        print("[OK] YouTube детекция автоматически запущена")
+        from auto_start_youtube_simple import auto_start_all_cameras_detection
+        auto_start_all_cameras_detection(app)  # Передаем app для доступа к БД
+        print("[OK] Фоновая детекция для всех активных камер автоматически запущена")
     except Exception as e:
-        print(f"[WARNING] Не удалось запустить YouTube детекцию: {e}")
+        print(f"[WARNING] Не удалось запустить фоновую детекцию: {e}")
         import traceback
         traceback.print_exc()
     

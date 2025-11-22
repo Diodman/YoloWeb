@@ -48,7 +48,30 @@ def api_add_camera():
         )
         db.session.add(new_camera)
         db.session.commit()
-        return jsonify({'success': True, 'camera_id': new_camera.id})
+        # Если указана ссылка на поток и камера помечена как активная,
+        # попытаться сразу запустить серверную обработку (поддерживает rtsp://, http:// и локальные файлы).
+        started = False
+        try:
+            if new_camera.stream_url and new_camera.status == 'active':
+                started = server_processor.start_video_processing(
+                    camera_id=new_camera.id,
+                    camera_url=new_camera.stream_url,
+                    user_id=current_user.id
+                )
+                # Если не удалось запустить обработку, пометим камеру как offline
+                if not started:
+                    new_camera.status = 'offline'
+                    db.session.commit()
+        except Exception as e:
+            # Не прерываем создание камеры из-за проблем со стартом процессора
+            try:
+                new_camera.status = 'offline'
+                db.session.commit()
+            except:
+                db.session.rollback()
+            print(f"[WARN] Failed to auto-start server processing for camera {new_camera.id}: {e}")
+
+        return jsonify({'success': True, 'camera_id': new_camera.id, 'processing_started': bool(started)})
     except Exception as e:
         db.session.rollback()
         return jsonify({'success': False, 'error': str(e)}), 500
