@@ -12,6 +12,7 @@ from io import BytesIO
 from PIL import Image
 import numpy as np
 from app.detector.yolo_detector import yolo_detector
+from app.camera.rtsp_handler import open_video_stream, is_rtsp_url, reconnect_stream
 
 class CameraStreamProcessor:
     def __init__(self):
@@ -75,32 +76,59 @@ class CameraStreamProcessor:
         cap = None
         detection_interval = 30  # Детекция каждые 30 кадров
         frame_count = 0
+        consecutive_errors = 0
+        max_consecutive_errors = 10  # Максимум ошибок подряд перед переподключением
         
         try:
-            # Открываем камеру
-            if isinstance(camera_url, int) or (isinstance(camera_url, str) and camera_url.isdigit()):
-                cap = cv2.VideoCapture(int(camera_url))
-            else:
-                cap = cv2.VideoCapture(camera_url)
+            # Открываем камеру с поддержкой RTSP
+            cap = open_video_stream(camera_url)
             
-            if not cap.isOpened():
+            if not cap or not cap.isOpened():
                 print(f"[ERROR] Cannot open camera {camera_id}: {camera_url}")
                 self.active_streams[camera_id]['status'] = 'error'
                 return
             
-            # Настраиваем параметры камеры
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-            cap.set(cv2.CAP_PROP_FPS, 30)
+            # Настраиваем параметры камеры (только для не-RTSP потоков и веб-камер)
+            if not is_rtsp_url(camera_url):
+                try:
+                    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+                    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+                    cap.set(cv2.CAP_PROP_FPS, 30)
+                except:
+                    pass  # Некоторые потоки не поддерживают изменение параметров
             
             self.active_streams[camera_id]['status'] = 'active'
-            print(f"[OK] Camera {camera_id} active")
+            print(f"[OK] Camera {camera_id} active: {camera_url}")
             
             while self.active_streams[camera_id]['status'] == 'active':
                 ret, frame = cap.read()
-                if not ret:
-                    print(f"[ERROR] Cannot get frame from camera {camera_id}")
-                    break
+                if not ret or frame is None:
+                    consecutive_errors += 1
+                    print(f"[WARNING] Cannot get frame from camera {camera_id} (ошибка {consecutive_errors}/{max_consecutive_errors})")
+                    
+                    # Для RTSP потоков пытаемся переподключиться
+                    if consecutive_errors >= max_consecutive_errors:
+                        if is_rtsp_url(camera_url):
+                            print(f"[INFO] Переподключение к RTSP потоку {camera_id}")
+                            cap = reconnect_stream(cap, camera_url)
+                            if cap and cap.isOpened():
+                                consecutive_errors = 0
+                                print(f"[OK] Переподключение успешно для камеры {camera_id}")
+                                continue
+                            else:
+                                print(f"[ERROR] Не удалось переподключиться к камере {camera_id}")
+                                break
+                        else:
+                            # Для других типов потоков просто ждем
+                            time.sleep(1)
+                            if consecutive_errors >= max_consecutive_errors * 2:
+                                break
+                    else:
+                        time.sleep(0.5)
+                    continue
+                
+                # Сбрасываем счетчик ошибок при успешном чтении
+                consecutive_errors = 0
                 
                 frame_count += 1
                 self.active_streams[camera_id]['frame_count'] = frame_count

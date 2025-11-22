@@ -156,7 +156,7 @@
                                     <label for="camera-url" class="form-label">URL потока</label>
                                     <input type="text" id="camera-url" name="stream_url" class="form-input" placeholder="http://... или rtsp://...">
                                     <p class="text-xs text-gray-500 mt-1">
-                                        Поддерживаемые форматы: HTTP/HTTPS (MP4, WebM, HLS), RTSP (требует прокси)
+                                        Поддерживаемые форматы: HTTP/HTTPS (MP4, WebM, HLS), RTSP потоки
                                     </p>
                                     <div class="mt-3">
                                         <label class="form-label">Или выбрать видео из папки <code>video</code>:</label>
@@ -225,11 +225,12 @@
                                     <label for="edit-camera-url" class="form-label">URL потока</label>
                                     <input type="text" id="edit-camera-url" name="stream_url" class="form-input" placeholder="http://... или rtsp://...">
                                     <p class="text-xs text-gray-500 mt-1">
-                                        Поддерживаемые форматы: HTTP/HTTPS (MP4, WebM, HLS), RTSP (требует прокси)
+                                        Поддерживаемые форматы: HTTP/HTTPS (MP4, WebM, HLS), RTSP потоки
                                     </p>
                                     <div class="text-xs text-gray-400 mt-2">
                                         <p class="font-medium mb-1">Примеры для прямых эфиров:</p>
                                         <ul class="space-y-1">
+                                            <li>• RTSP: <code class="bg-gray-100 px-1 rounded">rtsp://username:password@camera-ip:554/stream</code></li>
                                             <li>• HLS: <code class="bg-gray-100 px-1 rounded">http://camera-ip:8080/hls/stream.m3u8</code></li>
                                             <li>• MP4: <code class="bg-gray-100 px-1 rounded">http://camera-ip:8080/video.mp4</code></li>
                                             <li>• YouTube: <code class="bg-gray-100 px-1 rounded">https://youtu.be/VIDEO_ID</code></li>

@@ -17,6 +17,7 @@ import base64
 from io import BytesIO
 from app.models import db, Detection, SavedImage, Alert, Camera
 from app.detector.yolo_detector import YOLODetector
+from app.camera.rtsp_handler import open_video_stream, is_rtsp_url, reconnect_stream
 
 class ServerVideoProcessor:
     def __init__(self, model_path='yolov8s.pt', confidence_threshold=0.25):
@@ -148,6 +149,9 @@ class ServerVideoProcessor:
     def _process_video_stream(self, camera_id, camera_url, user_id):
         """Основной цикл обработки видеопотока"""
         cap = None
+        consecutive_errors = 0
+        max_consecutive_errors = 10  # Максимум ошибок подряд перед переподключением
+        
         try:
             # Проверяем тип URL
             is_google_drive = 'drive.google.com' in camera_url or 'docs.google.com' in camera_url
@@ -164,11 +168,16 @@ class ServerVideoProcessor:
                 youtube_processor.start_youtube_detection(camera_id, camera_url, user_id, db, Detection)
                 return
             
-            # Открываем обычный видеопоток
-            if isinstance(camera_url, int) or (isinstance(camera_url, str) and camera_url.isdigit()):
-                cap = cv2.VideoCapture(int(camera_url))
+            # Для RTSP и других потоков используем универсальную функцию
+            if is_rtsp_url(camera_url):
+                # RTSP поток
+                print(f"[INFO] Opening RTSP stream for camera {camera_id}: {camera_url}")
+                cap = open_video_stream(camera_url)
+            elif isinstance(camera_url, int) or (isinstance(camera_url, str) and camera_url.isdigit()):
+                # Веб-камера
+                cap = open_video_stream(camera_url)
             else:
-                # Разрешаем локальные файлы из папки video по относительному пути вида "video/filename.mp4"
+                # Локальные файлы или HTTP потоки
                 resolved_path = camera_url
                 try:
                     from pathlib import Path
@@ -209,9 +218,9 @@ class ServerVideoProcessor:
                     resolved_path = camera_url
 
                 print(f"[INFO] Opening video: {resolved_path}")
-                cap = cv2.VideoCapture(resolved_path)
+                cap = open_video_stream(resolved_path)
             
-            if not cap.isOpened():
+            if not cap or not cap.isOpened():
                 print(f"[ERROR] Cannot open video stream: {camera_url}")
                 print(f"[ERROR] Resolved path was: {resolved_path if 'resolved_path' in locals() else 'N/A'}")
                 # Очищаем буфер и обновляем статус
@@ -222,9 +231,12 @@ class ServerVideoProcessor:
             print(f"[INFO] Video stream opened for camera {camera_id}: {resolved_path if 'resolved_path' in locals() else camera_url}")
             
             # Получаем информацию о видео
-            fps = cap.get(cv2.CAP_PROP_FPS)
-            frame_count_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-            print(f"[INFO] Video info: FPS={fps}, Total frames={frame_count_total}")
+            try:
+                fps = cap.get(cv2.CAP_PROP_FPS)
+                frame_count_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+                print(f"[INFO] Video info: FPS={fps}, Total frames={frame_count_total}")
+            except:
+                print(f"[INFO] Video info: не удалось получить информацию о потоке")
             
             frame_count = 0
             
@@ -241,10 +253,33 @@ class ServerVideoProcessor:
             with app_context:
                 while self.active_streams.get(camera_id, {}).get('status') == 'running':
                     ret, frame = cap.read()
-                    if not ret:
-                        print(f"[WARNING] Cannot read frame from camera {camera_id}")
-                        time.sleep(1)
+                    if not ret or frame is None:
+                        consecutive_errors += 1
+                        print(f"[WARNING] Cannot read frame from camera {camera_id} (ошибка {consecutive_errors}/{max_consecutive_errors})")
+                        
+                        # Для RTSP потоков пытаемся переподключиться
+                        if consecutive_errors >= max_consecutive_errors:
+                            if is_rtsp_url(camera_url):
+                                print(f"[INFO] Переподключение к RTSP потоку {camera_id}")
+                                cap = reconnect_stream(cap, camera_url)
+                                if cap and cap.isOpened():
+                                    consecutive_errors = 0
+                                    print(f"[OK] Переподключение успешно для камеры {camera_id}")
+                                    continue
+                                else:
+                                    print(f"[ERROR] Не удалось переподключиться к камере {camera_id}")
+                                    break
+                            else:
+                                # Для других типов потоков просто ждем
+                                time.sleep(1)
+                                if consecutive_errors >= max_consecutive_errors * 2:
+                                    break
+                        else:
+                            time.sleep(0.5)
                         continue
+                    
+                    # Сбрасываем счетчик ошибок при успешном чтении
+                    consecutive_errors = 0
                     
                     frame_count += 1
                     

@@ -10,6 +10,7 @@ import numpy as np
 from datetime import datetime
 from app.detector.yolo_detector import yolo_detector
 from app.detector.youtube_processor import youtube_processor
+from app.camera.rtsp_handler import open_video_stream, is_rtsp_url, reconnect_stream
 
 class BackgroundDetector:
     def __init__(self):
@@ -73,7 +74,7 @@ class BackgroundDetector:
         try:
             # Определяем тип камеры
             is_youtube = 'youtube.com' in camera_url or 'youtu.be' in camera_url
-            is_webcam = camera_url.isdigit() or camera_url == '0'
+            is_webcam = isinstance(camera_url, int) or (isinstance(camera_url, str) and (camera_url.isdigit() or camera_url == '0'))
             
             if is_youtube:
                 # Для YouTube используем специальный процессор
@@ -81,30 +82,52 @@ class BackgroundDetector:
                 if video_id:
                     youtube_processor.start_youtube_detection(camera_id, camera_url, user_id, db, Detection)
                     return
-            elif is_webcam:
-                # Для веб-камеры
-                cap = cv2.VideoCapture(int(camera_url))
-            else:
-                # Для других типов камер
-                cap = cv2.VideoCapture(camera_url)
             
-            if cap and not cap.isOpened():
+            # Используем универсальную функцию для открытия потоков (поддерживает RTSP)
+            cap = open_video_stream(camera_url)
+            
+            if not cap or not cap.isOpened():
                 print(f"[ERROR] Cannot open camera {camera_id}: {camera_url}")
                 self.active_cameras[camera_id]['status'] = 'error'
                 return
             
             self.active_cameras[camera_id]['status'] = 'active'
-            print(f"[OK] Background detection active for camera {camera_id}")
+            print(f"[OK] Background detection active for camera {camera_id}: {camera_url}")
             
             frame_count = 0
+            consecutive_errors = 0
+            max_consecutive_errors = 10  # Максимум ошибок подряд перед переподключением
+            
             while self.active_cameras[camera_id]['status'] == 'active':
                 try:
                     if cap:
                         ret, frame = cap.read()
-                        if not ret:
-                            print(f"[WARNING] Cannot get frame from camera {camera_id}")
-                            time.sleep(5)
+                        if not ret or frame is None:
+                            consecutive_errors += 1
+                            print(f"[WARNING] Cannot get frame from camera {camera_id} (ошибка {consecutive_errors}/{max_consecutive_errors})")
+                            
+                            # Для RTSP потоков пытаемся переподключиться
+                            if consecutive_errors >= max_consecutive_errors:
+                                if is_rtsp_url(camera_url):
+                                    print(f"[INFO] Переподключение к RTSP потоку {camera_id}")
+                                    cap = reconnect_stream(cap, camera_url)
+                                    if cap and cap.isOpened():
+                                        consecutive_errors = 0
+                                        print(f"[OK] Переподключение успешно для камеры {camera_id}")
+                                        continue
+                                    else:
+                                        print(f"[ERROR] Не удалось переподключиться к камере {camera_id}")
+                                        break
+                                else:
+                                    time.sleep(5)
+                                    if consecutive_errors >= max_consecutive_errors * 2:
+                                        break
+                            else:
+                                time.sleep(1)
                             continue
+                        
+                        # Сбрасываем счетчик ошибок при успешном чтении
+                        consecutive_errors = 0
                         
                         frame_count += 1
                         
