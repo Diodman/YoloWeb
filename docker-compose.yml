@@ -3,24 +3,50 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    image: yolo-sentinel:latest
+    container_name: yolo-sentinel
     ports:
-      - "5000:5000"
+      - "${PORT:-5000}:5000"
     volumes:
+      # Сохраняем данные между перезапусками
       - ./static/saved_images:/app/static/saved_images
       - ./instance:/app/instance
+      # Опционально: монтируем модели YOLO (если нужно использовать локальные модели)
+      # - ./yolov8m.pt:/app/yolov8m.pt:ro
     environment:
+      # Flask настройки
       - FLASK_ENV=production
+      - FLASK_DEBUG=False
       - HOST=0.0.0.0
       - PORT=5000
+      # Безопасность (ОБЯЗАТЕЛЬНО измените в продакшене!)
+      - SECRET_KEY=${SECRET_KEY:-change-this-secret-key-in-production}
+      # База данных
+      - DATABASE_URL=${DATABASE_URL:-sqlite:///instance/yolo_sentinel.db}
+      # Настройки сохранения изображений
       - SAVED_IMAGES_DIR=static/saved_images
-      - MAX_SAVED_IMAGES=1000
-      - SAVE_INTERVAL=300
-      - YOLO_CONFIDENCE_THRESHOLD=0.5
-      - SUSPICIOUS_THRESHOLD=0.8
+      - MAX_SAVED_IMAGES=${MAX_SAVED_IMAGES:-1000}
+      - SAVE_INTERVAL=${SAVE_INTERVAL:-300}
+      # Настройки YOLO
+      - YOLO_MODEL_PATH=${YOLO_MODEL_PATH:-yolov8m.pt}
+      - YOLO_CONFIDENCE_THRESHOLD=${YOLO_CONFIDENCE_THRESHOLD:-0.5}
+      - SUSPICIOUS_THRESHOLD=${SUSPICIOUS_THRESHOLD:-0.8}
+      # Gunicorn (использовать для продакшена)
+      - USE_GUNICORN=${USE_GUNICORN:-true}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:5000/')"]
+      # Используем curl или wget вместо requests (более надежно)
+      test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen(\"http://localhost:5000/\")' || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 40s
+      start_period: 60s
+    # Ограничения ресурсов (раскомментируйте при необходимости)
+    # deploy:
+    #   resources:
+    #     limits:
+    #       cpus: '2.0'
+    #       memory: 4G
+    #     reservations:
+    #       cpus: '1.0'
+    #       memory: 2G

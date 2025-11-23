@@ -169,11 +169,23 @@
                                     <div class="text-xs text-gray-400 mt-2">
                                         <p class="font-medium mb-1">Примеры для прямых эфиров:</p>
                                         <ul class="space-y-1">
-                                            <li>• HLS: <code class="bg-gray-100 px-1 rounded">http://camera-ip:8080/hls/stream.m3u8</code></li>
+                                            <li>• TCP (MPEG-TS): <code class="bg-gray-100 px-1 rounded">tcp://127.0.0.1:5004</code></li>
+                                            <li>• HLS от ffmpeg: <code class="bg-gray-100 px-1 rounded">http://192.168.1.100:8080/stream.m3u8</code></li>
+                                            <li>• HLS локальный: <code class="bg-gray-100 px-1 rounded">http://camera-ip:8080/hls/stream.m3u8</code></li>
                                             <li>• MP4: <code class="bg-gray-100 px-1 rounded">http://camera-ip:8080/video.mp4</code></li>
+                                            <li>• RTSP: <code class="bg-gray-100 px-1 rounded">rtsp://username:password@camera-ip:554/stream</code></li>
                                             <li>• YouTube: <code class="bg-gray-100 px-1 rounded">https://youtu.be/VIDEO_ID</code></li>
                                             <li>• YouTube Live: <code class="bg-gray-100 px-1 rounded">https://youtube.com/watch?v=VIDEO_ID</code></li>
                                         </ul>
+                                        <p class="font-medium mb-1 mt-2">Для подключения TCP потока от ffmpeg:</p>
+                                        <p class="text-xs text-gray-500 mb-1">Запустите ffmpeg на удаленном компьютере:</p>
+                                        <code class="bg-gray-100 px-2 py-1 rounded block text-xs">ffmpeg -re -i video.mp4 -c:v libx264 -preset ultrafast -an -f mpegts tcp://127.0.0.1:5004?listen</code>
+                                        <p class="text-xs text-gray-500 mt-1">Затем укажите URL: <code class="bg-gray-100 px-1 rounded">tcp://IP-адрес:порт</code></p>
+                                        <p class="text-xs text-yellow-600 mt-1">⚠️ TCP потоки работают только для серверной обработки (YOLO детекция). Для просмотра в браузере используйте MJPEG поток или HLS.</p>
+                                        <p class="font-medium mb-1 mt-2">Для подключения HLS от ffmpeg в локальной сети:</p>
+                                        <p class="text-xs text-gray-500 mb-1">Запустите ffmpeg на удаленном компьютере:</p>
+                                        <code class="bg-gray-100 px-2 py-1 rounded block text-xs">ffmpeg -re -i video.mp4 -c copy -f hls -hls_time 4 -hls_list_size 6 -hls_flags delete_segments stream.m3u8</code>
+                                        <p class="text-xs text-gray-500 mt-1">Затем укажите URL вида: <code class="bg-gray-100 px-1 rounded">http://IP-адрес:порт/stream.m3u8</code></p>
                                     </div>
                                 </div>
                                 <div>
@@ -230,12 +242,23 @@
                                     <div class="text-xs text-gray-400 mt-2">
                                         <p class="font-medium mb-1">Примеры для прямых эфиров:</p>
                                         <ul class="space-y-1">
+                                            <li>• TCP (MPEG-TS): <code class="bg-gray-100 px-1 rounded">tcp://127.0.0.1:5004</code></li>
+                                            <li>• HLS от ffmpeg: <code class="bg-gray-100 px-1 rounded">http://192.168.1.100:8080/stream.m3u8</code></li>
+                                            <li>• HLS локальный: <code class="bg-gray-100 px-1 rounded">http://camera-ip:8080/hls/stream.m3u8</code></li>
                                             <li>• RTSP: <code class="bg-gray-100 px-1 rounded">rtsp://username:password@camera-ip:554/stream</code></li>
-                                            <li>• HLS: <code class="bg-gray-100 px-1 rounded">http://camera-ip:8080/hls/stream.m3u8</code></li>
                                             <li>• MP4: <code class="bg-gray-100 px-1 rounded">http://camera-ip:8080/video.mp4</code></li>
                                             <li>• YouTube: <code class="bg-gray-100 px-1 rounded">https://youtu.be/VIDEO_ID</code></li>
                                             <li>• YouTube Live: <code class="bg-gray-100 px-1 rounded">https://youtube.com/watch?v=VIDEO_ID</code></li>
                                         </ul>
+                                        <p class="font-medium mb-1 mt-2">Для подключения TCP потока от ffmpeg:</p>
+                                        <p class="text-xs text-gray-500 mb-1">Запустите ffmpeg на удаленном компьютере:</p>
+                                        <code class="bg-gray-100 px-2 py-1 rounded block text-xs">ffmpeg -re -i video.mp4 -c:v libx264 -preset ultrafast -an -f mpegts tcp://127.0.0.1:5004?listen</code>
+                                        <p class="text-xs text-gray-500 mt-1">Затем укажите URL: <code class="bg-gray-100 px-1 rounded">tcp://IP-адрес:порт</code></p>
+                                        <p class="text-xs text-yellow-600 mt-1">⚠️ TCP потоки работают только для серверной обработки (YOLO детекция). Для просмотра в браузере используйте MJPEG поток или HLS.</p>
+                                        <p class="font-medium mb-1 mt-2">Для подключения HLS от ffmpeg в локальной сети:</p>
+                                        <p class="text-xs text-gray-500 mb-1">Запустите ffmpeg на удаленном компьютере:</p>
+                                        <code class="bg-gray-100 px-2 py-1 rounded block text-xs">ffmpeg -re -i video.mp4 -c copy -f hls -hls_time 4 -hls_list_size 6 -hls_flags delete_segments stream.m3u8</code>
+                                        <p class="text-xs text-gray-500 mt-1">Затем укажите URL вида: <code class="bg-gray-100 px-1 rounded">http://IP-адрес:порт/stream.m3u8</code></p>
                                     </div>
                                 </div>
                                 <div>

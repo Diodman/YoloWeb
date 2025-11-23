@@ -15,6 +15,12 @@ def is_rtsp_url(url):
         return False
     return url.strip().lower().startswith('rtsp://')
 
+def is_tcp_url(url):
+    """Проверка, является ли URL TCP потоком (MPEG-TS через TCP)"""
+    if not isinstance(url, str):
+        return False
+    return url.strip().lower().startswith('tcp://')
+
 def open_rtsp_stream(rtsp_url, max_retries=3, retry_delay=5, timeout=10):
     """
     Открытие RTSP потока с правильными настройками
@@ -80,15 +86,80 @@ def open_rtsp_stream(rtsp_url, max_retries=3, retry_delay=5, timeout=10):
     
     return None
 
+def open_tcp_stream(tcp_url, max_retries=3, retry_delay=5, timeout=10):
+    """
+    Открытие TCP потока MPEG-TS через ffmpeg backend
+    
+    Args:
+        tcp_url: URL TCP потока (например, tcp://127.0.0.1:5004)
+        max_retries: Максимальное количество попыток подключения
+        retry_delay: Задержка между попытками в секундах
+        timeout: Таймаут подключения в секундах
+    
+    Returns:
+        cv2.VideoCapture объект или None при ошибке
+    """
+    if not is_tcp_url(tcp_url):
+        logger.warning(f"URL не является TCP: {tcp_url}")
+        return None
+    
+    logger.info(f"Открытие TCP потока: {tcp_url}")
+    
+    for attempt in range(max_retries):
+        try:
+            # Используем FFMPEG backend для TCP потоков (MPEG-TS)
+            cap = cv2.VideoCapture(tcp_url, cv2.CAP_FFMPEG)
+            
+            if not cap.isOpened():
+                logger.warning(f"Попытка {attempt + 1}/{max_retries}: не удалось открыть TCP поток")
+                if attempt < max_retries - 1:
+                    time.sleep(retry_delay)
+                    continue
+                return None
+            
+            # Настройка параметров для TCP потоков
+            # Уменьшаем размер буфера для более быстрой реакции
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            
+            # Устанавливаем таймауты (если поддерживается)
+            try:
+                cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, timeout * 1000)
+                cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, timeout * 1000)
+            except:
+                # Некоторые версии OpenCV не поддерживают таймауты
+                pass
+            
+            # Пробуем прочитать первый кадр для проверки соединения
+            ret, frame = cap.read()
+            if not ret or frame is None:
+                logger.warning(f"Попытка {attempt + 1}/{max_retries}: не удалось прочитать первый кадр")
+                cap.release()
+                if attempt < max_retries - 1:
+                    time.sleep(retry_delay)
+                    continue
+                return None
+            
+            logger.info(f"TCP поток успешно открыт: {tcp_url}")
+            return cap
+            
+        except Exception as e:
+            logger.error(f"Ошибка при открытии TCP потока (попытка {attempt + 1}/{max_retries}): {e}")
+            if attempt < max_retries - 1:
+                time.sleep(retry_delay)
+            else:
+                return None
+    
+    return None
+
 def open_video_stream(url, max_retries=3, retry_delay=5, timeout=10):
     """
-    Универсальная функция для открытия видеопотоков (RTSP, HTTP, локальные файлы, веб-камеры)
+    Универсальная функция для открытия видеопотоков (RTSP, TCP, HTTP, локальные файлы, веб-камеры)
     
     Args:
         url: URL потока, путь к файлу или индекс камеры
-        max_retries: Максимальное количество попыток (только для RTSP)
-        retry_delay: Задержка между попытками в секундах (только для RTSP)
-        timeout: Таймаут подключения в секундах (только для RTSP)
+        max_retries: Максимальное количество попыток (только для RTSP/TCP)
+        retry_delay: Задержка между попытками в секундах (только для RTSP/TCP)
+        timeout: Таймаут подключения в секундах (только для RTSP/TCP)
     
     Returns:
         cv2.VideoCapture объект или None при ошибке
@@ -96,6 +167,9 @@ def open_video_stream(url, max_retries=3, retry_delay=5, timeout=10):
     # Проверяем тип источника
     if is_rtsp_url(url):
         return open_rtsp_stream(url, max_retries, retry_delay, timeout)
+    
+    if is_tcp_url(url):
+        return open_tcp_stream(url, max_retries, retry_delay, timeout)
     
     # Для веб-камер (число)
     if isinstance(url, int) or (isinstance(url, str) and url.isdigit()):

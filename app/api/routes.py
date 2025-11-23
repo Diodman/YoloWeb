@@ -730,9 +730,9 @@ def serve_video(filename):
             return jsonify({'success': False, 'error': 'File not found'}), 404
 
         # Определяем MIME с запасными вариантами для популярных контейнеров
+        ext = safe_path.suffix.lower()
         mime, _ = mimetypes.guess_type(safe_path.name)
         if not mime:
-            ext = safe_path.suffix.lower()
             mime_map = {
                 '.mp4': 'video/mp4',
                 '.m4v': 'video/mp4',
@@ -740,9 +740,43 @@ def serve_video(filename):
                 '.ogv': 'video/ogg',
                 '.mov': 'video/quicktime',
                 '.avi': 'video/x-msvideo',
-                '.mkv': 'video/x-matroska'
+                '.mkv': 'video/x-matroska',
+                '.m3u8': 'application/vnd.apple.mpegurl',  # HLS playlist
+                '.ts': 'video/mp2t',  # HLS segment
             }
             mime = mime_map.get(ext, 'application/octet-stream')
+
+        # Специальная обработка для HLS файлов
+        if ext == '.m3u8':
+            # Читаем содержимое .m3u8 файла
+            with open(safe_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+            
+            response = send_file(
+                BytesIO(content.encode('utf-8')),
+                mimetype='application/vnd.apple.mpegurl',
+                as_attachment=False
+            )
+            # HLS плейлисты не должны кэшироваться
+            response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+            response.headers['Pragma'] = 'no-cache'
+            response.headers['Expires'] = '0'
+            # CORS заголовки для кросс-доменных запросов
+            response.headers['Access-Control-Allow-Origin'] = '*'
+            response.headers['Access-Control-Allow-Methods'] = 'GET, HEAD, OPTIONS'
+            response.headers['Access-Control-Allow-Headers'] = 'Range'
+            return response
+        elif ext == '.ts':
+            # HLS сегменты
+            response = send_file(safe_path, as_attachment=False, conditional=True, mimetype='video/mp2t')
+            response.headers['Accept-Ranges'] = 'bytes'
+            # Сегменты можно кэшировать ненадолго
+            response.headers['Cache-Control'] = 'public, max-age=3600'
+            # CORS заголовки
+            response.headers['Access-Control-Allow-Origin'] = '*'
+            response.headers['Access-Control-Allow-Methods'] = 'GET, HEAD, OPTIONS'
+            response.headers['Access-Control-Allow-Headers'] = 'Range'
+            return response
 
         # Отдаём файл напрямую, чтобы корректно работали Range-запросы (206 Partial Content)
         response = send_file(safe_path, as_attachment=False, conditional=True, mimetype=mime)

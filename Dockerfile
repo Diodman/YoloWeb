@@ -2,7 +2,7 @@
 FROM python:3.9-slim-bullseye
 
 # Устанавливаем системные зависимости для OpenCV и YOLO
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     libsm6 \
     libxext6 \
@@ -36,30 +36,45 @@ RUN apt-get update && apt-get install -y \
 # Устанавливаем рабочую директорию
 WORKDIR /app
 
-# Копируем файлы зависимостей
+# Копируем файлы зависимостей (для лучшего кэширования слоев)
 COPY requirements.txt .
 
 # Устанавливаем Python зависимости
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt
 
 # Копируем исходный код
 COPY . .
 
-# Создаем папку для сохраненных изображений
-RUN mkdir -p static/saved_images
+# Копируем и настраиваем entrypoint скрипт (до смены пользователя)
+COPY docker-entrypoint.sh /usr/local/bin/
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
+# Создаем необходимые директории
+RUN mkdir -p static/saved_images instance
 
 # Создаем пользователя для безопасности
-RUN useradd -m -u 1000 yolo && chown -R yolo:yolo /app
+RUN useradd -m -u 1000 yolo && \
+    chown -R yolo:yolo /app && \
+    chown yolo:yolo /usr/local/bin/docker-entrypoint.sh
+
+# Переключаемся на непривилегированного пользователя
 USER yolo
 
 # Открываем порт
 EXPOSE 5000
 
-# Устанавливаем переменные окружения
+# Устанавливаем переменные окружения по умолчанию
 ENV FLASK_APP=server_run.py
 ENV FLASK_ENV=production
+ENV PYTHONUNBUFFERED=1
 ENV HOST=0.0.0.0
 ENV PORT=5000
+ENV FLASK_DEBUG=False
 
-# Команда запуска
-CMD ["python", "server_run.py"]
+# Healthcheck для мониторинга состояния контейнера
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:5000/', timeout=5)" || exit 1
+
+# Устанавливаем entrypoint
+ENTRYPOINT ["docker-entrypoint.sh"]

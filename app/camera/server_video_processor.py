@@ -17,7 +17,7 @@ import base64
 from io import BytesIO
 from app.models import db, Detection, SavedImage, Alert, Camera
 from app.detector.yolo_detector import YOLODetector
-from app.camera.rtsp_handler import open_video_stream, is_rtsp_url, reconnect_stream
+from app.camera.rtsp_handler import open_video_stream, is_rtsp_url, is_tcp_url, reconnect_stream
 
 class ServerVideoProcessor:
     def __init__(self, model_path='yolov8s.pt', confidence_threshold=0.25):
@@ -156,6 +156,8 @@ class ServerVideoProcessor:
             # Проверяем тип URL
             is_google_drive = 'drive.google.com' in camera_url or 'docs.google.com' in camera_url
             is_youtube = 'youtube.com' in camera_url or 'youtu.be' in camera_url
+            is_hls = '.m3u8' in str(camera_url)
+            is_tcp = is_tcp_url(camera_url)
             
             if is_google_drive:
                 # Для Google Drive используем специальный процессор
@@ -167,59 +169,77 @@ class ServerVideoProcessor:
                 from youtube_processor import youtube_processor
                 youtube_processor.start_youtube_detection(camera_id, camera_url, user_id, db, Detection)
                 return
-            
-            # Для RTSP и других потоков используем универсальную функцию
-            if is_rtsp_url(camera_url):
-                # RTSP поток
-                print(f"[INFO] Opening RTSP stream for camera {camera_id}: {camera_url}")
-                cap = open_video_stream(camera_url)
-            elif isinstance(camera_url, int) or (isinstance(camera_url, str) and camera_url.isdigit()):
-                # Веб-камера
-                cap = open_video_stream(camera_url)
+            elif is_hls:
+                # HLS потоки не поддерживаются напрямую OpenCV для обработки
+                # Но можно попробовать использовать ffmpeg для конвертации
+                print(f"[WARNING] HLS поток обнаружен: {camera_url}")
+                print(f"[INFO] OpenCV может не поддерживать HLS напрямую. Попытка открытия через ffmpeg backend...")
+                # Пробуем открыть через ffmpeg backend
+                cap = cv2.VideoCapture(camera_url, cv2.CAP_FFMPEG)
+                if not cap or not cap.isOpened():
+                    print(f"[ERROR] Не удалось открыть HLS поток для обработки. HLS потоки лучше просматривать в браузере.")
+                    if camera_id in self.active_streams:
+                        self.active_streams[camera_id]['status'] = 'error'
+                    return
+                # Продолжаем обработку, если удалось открыть - переходим к основному циклу
             else:
-                # Локальные файлы или HTTP потоки
-                resolved_path = camera_url
-                try:
-                    from pathlib import Path
-                    # Абсолютный корень проекта: app/camera/.. -> app/.. -> корень
-                    project_root = Path(__file__).resolve().parents[2]
-                    video_dir = project_root / 'video'
-
-                    print(f"[DEBUG] Processing path: {camera_url}")
-                    print(f"[DEBUG] Project root: {project_root}")
-                    print(f"[DEBUG] Video dir: {video_dir}")
-
-                    # Если передан относительный путь с префиксом video/ или просто имя файла, строим абсолютный путь
-                    url_path = Path(camera_url)
-                    if not (str(camera_url).startswith('rtsp://') or str(camera_url).startswith('http://') or str(camera_url).startswith('https://')):
-                        if url_path.is_absolute():
-                            candidate = url_path
-                            print(f"[DEBUG] Absolute path: {candidate}")
-                        else:
-                            # Если указано с префиксом video/, извлекаем имя файла
-                            if url_path.parts and url_path.parts[0] == 'video':
-                                filename = url_path.name
-                            else:
-                                filename = str(url_path)
-                            candidate = video_dir / filename
-                            print(f"[DEBUG] Resolved filename: {filename}, candidate: {candidate}")
-
-                        # Если файл существует, используем его
-                        if candidate.exists() and candidate.is_file():
-                            resolved_path = str(candidate)
-                            print(f"[INFO] Using resolved path: {resolved_path}")
-                        else:
-                            print(f"[WARNING] File not found: {candidate}")
-                except Exception as e:
-                    print(f"[ERROR] Path resolution error: {e}")
-                    import traceback
-                    traceback.print_exc()
-                    # На случай проблем с разрешением пути, пробуем открыть как есть
+                # Для RTSP, TCP и других потоков используем универсальную функцию
+                if is_rtsp_url(camera_url):
+                    # RTSP поток
+                    print(f"[INFO] Opening RTSP stream for camera {camera_id}: {camera_url}")
+                    cap = open_video_stream(camera_url)
+                elif is_tcp:
+                    # TCP поток (MPEG-TS через TCP)
+                    print(f"[INFO] Opening TCP stream for camera {camera_id}: {camera_url}")
+                    cap = open_video_stream(camera_url)
+                elif isinstance(camera_url, int) or (isinstance(camera_url, str) and camera_url.isdigit()):
+                    # Веб-камера
+                    cap = open_video_stream(camera_url)
+                else:
+                    # Локальные файлы или HTTP потоки
                     resolved_path = camera_url
+                    try:
+                        from pathlib import Path
+                        # Абсолютный корень проекта: app/camera/.. -> app/.. -> корень
+                        project_root = Path(__file__).resolve().parents[2]
+                        video_dir = project_root / 'video'
 
-                print(f"[INFO] Opening video: {resolved_path}")
-                cap = open_video_stream(resolved_path)
+                        print(f"[DEBUG] Processing path: {camera_url}")
+                        print(f"[DEBUG] Project root: {project_root}")
+                        print(f"[DEBUG] Video dir: {video_dir}")
+
+                        # Если передан относительный путь с префиксом video/ или просто имя файла, строим абсолютный путь
+                        url_path = Path(camera_url)
+                        if not (str(camera_url).startswith('rtsp://') or str(camera_url).startswith('http://') or str(camera_url).startswith('https://')):
+                            if url_path.is_absolute():
+                                candidate = url_path
+                                print(f"[DEBUG] Absolute path: {candidate}")
+                            else:
+                                # Если указано с префиксом video/, извлекаем имя файла
+                                if url_path.parts and url_path.parts[0] == 'video':
+                                    filename = url_path.name
+                                else:
+                                    filename = str(url_path)
+                                candidate = video_dir / filename
+                                print(f"[DEBUG] Resolved filename: {filename}, candidate: {candidate}")
+
+                            # Если файл существует, используем его
+                            if candidate.exists() and candidate.is_file():
+                                resolved_path = str(candidate)
+                                print(f"[INFO] Using resolved path: {resolved_path}")
+                            else:
+                                print(f"[WARNING] File not found: {candidate}")
+                    except Exception as e:
+                        print(f"[ERROR] Path resolution error: {e}")
+                        import traceback
+                        traceback.print_exc()
+                        # На случай проблем с разрешением пути, пробуем открыть как есть
+                        resolved_path = camera_url
+
+                    print(f"[INFO] Opening video: {resolved_path}")
+                    cap = open_video_stream(resolved_path)
             
+            # Проверяем, что поток открыт (для всех типов потоков)
             if not cap or not cap.isOpened():
                 print(f"[ERROR] Cannot open video stream: {camera_url}")
                 print(f"[ERROR] Resolved path was: {resolved_path if 'resolved_path' in locals() else 'N/A'}")
@@ -257,10 +277,11 @@ class ServerVideoProcessor:
                         consecutive_errors += 1
                         print(f"[WARNING] Cannot read frame from camera {camera_id} (ошибка {consecutive_errors}/{max_consecutive_errors})")
                         
-                        # Для RTSP потоков пытаемся переподключиться
+                        # Для RTSP и TCP потоков пытаемся переподключиться
                         if consecutive_errors >= max_consecutive_errors:
-                            if is_rtsp_url(camera_url):
-                                print(f"[INFO] Переподключение к RTSP потоку {camera_id}")
+                            if is_rtsp_url(camera_url) or is_tcp:
+                                stream_type = "RTSP" if is_rtsp_url(camera_url) else "TCP"
+                                print(f"[INFO] Переподключение к {stream_type} потоку {camera_id}")
                                 cap = reconnect_stream(cap, camera_url)
                                 if cap and cap.isOpened():
                                     consecutive_errors = 0

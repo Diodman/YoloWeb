@@ -48,7 +48,14 @@
                         allowfullscreen>
                     </iframe>
                 {% else %}
-                    {% if camera.stream_url.startswith('http://') or camera.stream_url.startswith('https://') or camera.stream_url.startswith('rtsp://') %}
+                    {% if camera.stream_url.startswith('tcp://') %}
+                        <!-- TCP потоки не поддерживаются напрямую в браузере, используем MJPEG прокси -->
+                        <img 
+                            id="camera-stream"
+                            class="absolute top-0 left-0 w-full h-full object-cover"
+                            src="{{ url_for('api.api_camera_stream', camera_id=camera.id) }}"
+                            alt="TCP video stream with detections">
+                    {% elif camera.stream_url.startswith('http://') or camera.stream_url.startswith('https://') or camera.stream_url.startswith('rtsp://') %}
                         <!-- Обычный video элемент для сетевых потоков -->
                         <video 
                             id="camera-video" 
@@ -62,7 +69,7 @@
                             {% if camera.stream_url.startswith('rtsp://') %}
                                 <source src="{{ camera.stream_url }}" type="application/x-mpegURL">
                             {% elif '.m3u8' in camera.stream_url %}
-                                <source src="{{ camera.stream_url }}" type="application/x-mpegURL">
+                                <source src="{{ camera.stream_url }}" type="application/vnd.apple.mpegurl">
                             {% elif '.mpd' in camera.stream_url %}
                                 <source src="{{ camera.stream_url }}" type="application/dash+xml">
                             {% else %}
@@ -220,6 +227,11 @@
         </div>
     </div>
 </div>
+{% endblock %}
+
+{% block extra_head %}
+<!-- HLS.js для поддержки HLS в браузерах без нативной поддержки (например, Firefox) -->
+<script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
 {% endblock %}
 
 {% block extra_scripts %}
@@ -755,6 +767,55 @@ function initializeVideo() {
     const isDash = streamUrl.includes('.mpd');
     const isYoutube = streamUrl.includes('youtube.com') || streamUrl.includes('youtu.be');
     const isTwitch = streamUrl.includes('twitch.tv');
+    
+    // Инициализация HLS.js для браузеров без нативной поддержки HLS (например, Firefox)
+    let hls = null;
+    if (isHls && video) {
+        // Проверяем, поддерживает ли браузер нативный HLS
+        const canPlayNativeHls = video.canPlayType('application/vnd.apple.mpegurl') || 
+                                  video.canPlayType('application/x-mpegURL');
+        
+        if (!canPlayNativeHls) {
+            // Используем hls.js для браузеров без нативной поддержки
+            if (typeof Hls !== 'undefined') {
+                hls = new Hls({
+                    enableWorker: true,
+                    lowLatencyMode: false,
+                    backBufferLength: 90
+                });
+                hls.loadSource(streamUrl);
+                hls.attachMedia(video);
+                
+                hls.on(Hls.Events.MANIFEST_PARSED, function() {
+                    console.log('HLS manifest parsed, starting playback');
+                    video.play().catch(e => console.error('Play error:', e));
+                });
+                
+                hls.on(Hls.Events.ERROR, function(event, data) {
+                    console.error('HLS error:', data);
+                    if (data.fatal) {
+                        switch(data.type) {
+                            case Hls.ErrorTypes.NETWORK_ERROR:
+                                connectionStatus.textContent = 'Ошибка сети HLS. Попробуйте перезагрузить.';
+                                hls.startLoad();
+                                break;
+                            case Hls.ErrorTypes.MEDIA_ERROR:
+                                connectionStatus.textContent = 'Ошибка медиа HLS. Попытка восстановления...';
+                                hls.recoverMediaError();
+                                break;
+                            default:
+                                connectionStatus.textContent = 'Критическая ошибка HLS. Перезагрузка...';
+                                hls.destroy();
+                                location.reload();
+                                break;
+                        }
+                    }
+                });
+            } else {
+                console.warn('HLS.js не загружен. Некоторые браузеры могут не поддерживать HLS.');
+            }
+        }
+    }
     
     // Обработчики событий видео
     video.addEventListener('loadstart', function() {
