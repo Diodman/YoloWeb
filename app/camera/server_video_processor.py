@@ -113,7 +113,8 @@ class ServerVideoProcessor:
             'status': 'running',
             'start_time': datetime.now(),
             'detection_count': 0,
-            'last_detection': None
+            'last_detection': None,
+            'camera_url': camera_url  # Сохраняем URL для фильтрации детекций
         }
         
         # Инициализируем статистику для камеры
@@ -329,6 +330,15 @@ class ServerVideoProcessor:
             # Создаем копию кадра для аннотации
             annotated_frame = frame.copy()
             
+            # Проверяем, является ли камера TCP или RTSP для фильтрации детекций
+            camera_url = self.active_streams.get(camera_id, {}).get('camera_url', '')
+            is_tcp = is_tcp_url(camera_url)
+            is_rtsp = is_rtsp_url(camera_url)
+            
+            # Для TCP и RTSP камер фильтруем только людей и транспорт
+            filter_classes = is_tcp or is_rtsp
+            allowed_classes = ['person', 'car', 'truck', 'bus', 'motorcycle', 'bicycle', 'train', 'boat', 'airplane'] if filter_classes else None
+            
             # Выполняем детекцию
             results = self.model(frame, conf=self.confidence_threshold)
             
@@ -359,6 +369,10 @@ class ServerVideoProcessor:
                         if conf >= self.confidence_threshold:
                             x1, y1, x2, y2 = box.astype(int)
                             class_name = self._get_class_name(class_id)
+                            
+                            # Фильтруем детекции для TCP и RTSP камер - только люди и транспорт
+                            if filter_classes and class_name.lower() not in allowed_classes:
+                                continue  # Пропускаем объекты, которые не люди и не транспорт
                             
                             # Рисуем bounding box на аннотированном кадре
                             color = colors.get(class_name, (0, 255, 255))  # Желтый для других
