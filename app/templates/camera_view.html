@@ -48,15 +48,15 @@
                         allowfullscreen>
                     </iframe>
                 {% else %}
-                    {% if camera.stream_url.startswith('tcp://') %}
-                        <!-- TCP потоки не поддерживаются напрямую в браузере, используем MJPEG прокси -->
+                    {% if camera.stream_url.startswith('tcp://') or camera.stream_url.startswith('rtsp://') %}
+                        <!-- TCP и RTSP потоки не поддерживаются напрямую в браузере, используем MJPEG прокси -->
                         <img 
                             id="camera-stream"
                             class="absolute top-0 left-0 w-full h-full object-cover"
                             src="{{ url_for('api.api_camera_stream', camera_id=camera.id) }}"
-                            alt="TCP video stream with detections">
-                    {% elif camera.stream_url.startswith('http://') or camera.stream_url.startswith('https://') or camera.stream_url.startswith('rtsp://') %}
-                        <!-- Обычный video элемент для сетевых потоков -->
+                            alt="Video stream with detections">
+                    {% elif camera.stream_url.startswith('http://') or camera.stream_url.startswith('https://') %}
+                        <!-- Обычный video элемент для HTTP/HTTPS потоков -->
                         <video 
                             id="camera-video" 
                             class="absolute top-0 left-0 w-full h-full object-cover"
@@ -66,9 +66,7 @@
                             playsinline
                             preload="metadata"
                             crossorigin="anonymous">
-                            {% if camera.stream_url.startswith('rtsp://') %}
-                                <source src="{{ camera.stream_url }}" type="application/x-mpegURL">
-                            {% elif '.m3u8' in camera.stream_url %}
+                            {% if '.m3u8' in camera.stream_url %}
                                 <source src="{{ camera.stream_url }}" type="application/vnd.apple.mpegurl">
                             {% elif '.mpd' in camera.stream_url %}
                                 <source src="{{ camera.stream_url }}" type="application/dash+xml">
@@ -854,9 +852,7 @@ function initializeVideo() {
         errorIndicator.classList.remove('hidden');
         
         let errorMessage = 'Ошибка подключения';
-        if (isRtsp) {
-            errorMessage = 'RTSP потоки не поддерживаются напрямую в браузере. Используйте HTTP/HTTPS потоки или настройте прокси-сервер.';
-        } else if (e.target.error) {
+        if (e.target.error) {
             switch(e.target.error.code) {
                 case 1:
                     errorMessage = 'Видео прервано';
@@ -896,37 +892,8 @@ function initializeVideo() {
         updateMuteButton();
     });
     
-    // Специальная обработка для RTSP потоков
-    if (isRtsp) {
-        connectionStatus.textContent = 'RTSP потоки требуют специальной настройки';
-        showRtspWarning();
-    }
-    
     // Обновление времени каждую секунду
     setInterval(updateVideoTime, 1000);
-}
-
-function showRtspWarning() {
-    const errorIndicator = document.getElementById('error-indicator');
-    if (errorIndicator) {
-        errorIndicator.innerHTML = `
-            <div class="text-center">
-                <i data-feather="wifi-off" class="w-12 h-12 text-yellow-500 mx-auto mb-4"></i>
-                <p class="text-gray-600 mb-2">RTSP потоки не поддерживаются напрямую</p>
-                <p class="text-sm text-gray-500 mb-4">Для просмотра RTSP потоков используйте:</p>
-                <ul class="text-sm text-gray-500 text-left mb-4">
-                    <li>• HTTP/HTTPS потоки (HLS, DASH)</li>
-                    <li>• Прокси-сервер для конвертации RTSP</li>
-                    <li>• Специальные плагины браузера</li>
-                </ul>
-                <button onclick="retryConnection()" class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700">
-                    Попробовать снова
-                </button>
-            </div>
-        `;
-        errorIndicator.classList.remove('hidden');
-        feather.replace();
-    }
 }
 
 function togglePlayPause() {
