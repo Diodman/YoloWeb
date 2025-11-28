@@ -274,7 +274,7 @@ FLASK_DEBUG=False
 ## 🎮 Использование
 
 ### 1. Добавление камеры
-1. Войдите в систему (логин: `admin`, пароль: `admin123`)
+1. Войдите в систему
 2. Перейдите в раздел "Камеры"
 3. Нажмите "Добавить камеру"
 4. Введите:
@@ -405,13 +405,10 @@ FLASK_DEBUG=False
 ### Запуск через Docker:
 ```bash
 # Сборка образа
-docker build -t yolo-sentinel .
+docker compose up -d --build.
 
 # Запуск контейнера
-docker run -p 5000:5000 yolo-sentinel
-
-# Или через Docker Compose
-docker-compose up -d
+docker compose up -d
 ```
 
 ## 📄 Лицензия
