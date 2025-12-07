@@ -3,9 +3,15 @@
 Автоматический запуск фоновой детекции для всех активных камер при старте приложения
 """
 
+import os
+import sys
 import sqlite3
 import threading
 import time
+
+# Добавляем корневую директорию в путь для импортов
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from app.detector.youtube_stream_detector import youtube_stream_detector
 from app.detector.background_detector import background_detector
 
@@ -83,7 +89,9 @@ def auto_start_all_cameras_detection(app=None):
                     print(f"[AUTO-START] Итого запущено: {youtube_count} YouTube камер, {regular_count} обычных камер")
             else:
                 # Fallback: используем прямое подключение к SQLite (без сохранения в БД)
-                conn = sqlite3.connect('instance/yolo_sentinel.db')
+                project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                db_path = os.path.join(project_root, 'instance', 'yolo_sentinel.db')
+                conn = sqlite3.connect(db_path)
                 cursor = conn.cursor()
                 
                 # Получаем все активные камеры
@@ -156,3 +164,4 @@ if __name__ == "__main__":
     print(f"\nАктивные фоновые камеры: {len(background_cameras)}")
     for camera_id, status in background_cameras.items():
         print(f"  Камера {camera_id}: статус={status['status']}, детекций={status.get('detection_count', 0)}")
+

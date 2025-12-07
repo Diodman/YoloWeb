@@ -13,7 +13,7 @@ class Config:
     SAVE_INTERVAL = int(os.environ.get('SAVE_INTERVAL', '300'))  # 5 минут в секундах
     
     # Настройки YOLO
-    YOLO_MODEL_PATH = os.environ.get('YOLO_MODEL_PATH') or 'yolov8m.pt'
+    YOLO_MODEL_PATH = os.environ.get('YOLO_MODEL_PATH') or os.path.join('model', 'yolov8m.pt')
     YOLO_CONFIDENCE_THRESHOLD = float(os.environ.get('YOLO_CONFIDENCE_THRESHOLD', '0.25'))
     SUSPICIOUS_THRESHOLD = float(os.environ.get('SUSPICIOUS_THRESHOLD', '0.8'))
     

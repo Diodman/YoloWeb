@@ -59,10 +59,23 @@ class HybridDetector:
         try:
             print("[INFO] Loading YOLOv8m model for improved person and vehicle detection")
             
-            if os.path.exists('yolov8m.pt'):
-                self.model = YOLO('yolov8m.pt')
-                self.model_path = 'yolov8m.pt'
-            else:
+            # Проверяем наличие локальной модели в папке model/
+            model_paths = [
+                os.path.join('model', 'yolov8m.pt'),
+                'model/yolov8m.pt',
+                'yolov8m.pt'
+            ]
+            
+            model_loaded = False
+            for path in model_paths:
+                if os.path.exists(path):
+                    self.model = YOLO(path)
+                    self.model_path = path
+                    model_loaded = True
+                    break
+            
+            if not model_loaded:
+                # Автоматически загружаем предобученную модель YOLOv8m
                 self.model = YOLO('yolov8m.pt')
                 self.model_path = 'yolov8m.pt'
             

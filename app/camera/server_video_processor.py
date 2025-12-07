@@ -59,11 +59,23 @@ class ServerVideoProcessor:
         try:
             print("[INFO] Loading YOLOv8s model for server processing...")
             
-            # Используем YOLOv8s для лучшего определения
-            if os.path.exists('yolov8s.pt'):
-                self.model = YOLO('yolov8s.pt')
-                self.model_path = 'yolov8s.pt'
-            else:
+            # Проверяем наличие локальной модели в папке model/
+            model_paths = [
+                os.path.join('model', 'yolov8s.pt'),
+                'model/yolov8s.pt',
+                'yolov8s.pt'
+            ]
+            
+            model_loaded = False
+            for path in model_paths:
+                if os.path.exists(path):
+                    self.model = YOLO(path)
+                    self.model_path = path
+                    model_loaded = True
+                    break
+            
+            if not model_loaded:
+                # Автоматически загружаем предобученную модель YOLOv8s
                 self.model = YOLO('yolov8s.pt')
                 self.model_path = 'yolov8s.pt'
             
@@ -75,8 +87,19 @@ class ServerVideoProcessor:
             # Fallback на YOLOv8n
             try:
                 print("[INFO] Fallback to YOLOv8n model")
-                self.model = YOLO('yolov8n.pt')
-                self.model_path = 'yolov8n.pt'
+                fallback_paths = [
+                    os.path.join('model', 'yolov8n.pt'),
+                    'model/yolov8n.pt',
+                    'yolov8n.pt'
+                ]
+                for path in fallback_paths:
+                    if os.path.exists(path):
+                        self.model = YOLO(path)
+                        self.model_path = path
+                        break
+                else:
+                    self.model = YOLO('yolov8n.pt')
+                    self.model_path = 'yolov8n.pt'
                 self.is_initialized = True
                 print(f"[OK] Fallback model loaded: {self.model_path}")
             except Exception as e2:

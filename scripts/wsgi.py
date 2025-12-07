@@ -2,8 +2,13 @@
 """
 WSGI entry point for Gunicorn
 """
-from app import create_app, init_database
 import os
+import sys
+
+# Добавляем корневую директорию в путь для импортов
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app import create_app, init_database
 
 # Создаем приложение
 app = create_app()
@@ -18,15 +23,4 @@ with app.app_context():
 
 if __name__ == "__main__":
     app.run(host='0.0.0.0', port=5000)
-
-
-
-
-
-
-
-
-
-
-
 

@@ -8,6 +8,10 @@ import time
 import sys
 import os
 
+# Получаем путь к корневой директории проекта
+project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+run_script = os.path.join(project_root, 'scripts', 'run.py')
+
 def start_yolo_sentinel():
     """Запуск YOLO Vision Sentinel"""
     print("🚀 Запуск YOLO Vision Sentinel...")
@@ -15,8 +19,8 @@ def start_yolo_sentinel():
     
     try:
         # Проверяем, что мы в правильной директории
-        if not os.path.exists('run.py'):
-            print("❌ Файл run.py не найден. Убедитесь, что вы в правильной директории.")
+        if not os.path.exists(run_script):
+            print(f"❌ Файл {run_script} не найден. Убедитесь, что вы в правильной директории.")
             return
         
         # Запускаем приложение
@@ -26,7 +30,7 @@ def start_yolo_sentinel():
         print("=" * 50)
         
         # Запускаем Flask приложение
-        subprocess.run([sys.executable, 'run.py'])
+        subprocess.run([sys.executable, run_script])
         
     except KeyboardInterrupt:
         print("\n🛑 Остановка приложения...")
@@ -35,3 +39,4 @@ def start_yolo_sentinel():
 
 if __name__ == "__main__":
     start_yolo_sentinel()
+

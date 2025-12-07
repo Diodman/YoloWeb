@@ -6,6 +6,10 @@
 
 import os
 import sys
+
+# Добавляем корневую директорию в путь для импортов
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from app import create_app, init_database
 from app.config import Config
 

@@ -55,12 +55,23 @@ class YOLODetector:
             # Используем YOLOv8m для лучшей точности детекции людей
             print("[INFO] Loading YOLOv8m model for improved person and vehicle detection")
             
-            # Проверяем наличие локальной модели, если нет - загружаем предобученную
-            if os.path.exists('yolov8m.pt'):
-                self.model = YOLO('yolov8m.pt')
-                self.model_path = 'yolov8m.pt'
-            else:
-                # Автоматически загружаем предобученную модель YOLOv8m
+            # Проверяем наличие локальной модели в папке model/, если нет - загружаем предобученную
+            model_paths = [
+                os.path.join('model', 'yolov8m.pt'),
+                'model/yolov8m.pt',
+                'yolov8m.pt'
+            ]
+            
+            model_loaded = False
+            for path in model_paths:
+                if os.path.exists(path):
+                    self.model = YOLO(path)
+                    self.model_path = path
+                    model_loaded = True
+                    break
+            
+            if not model_loaded:
+                # Автоматически загружаем предобученную модель YOLOv8m (ultralytics загрузит автоматически)
                 self.model = YOLO('yolov8m.pt')
                 self.model_path = 'yolov8m.pt'
             
@@ -74,8 +85,19 @@ class YOLODetector:
             # Fallback на YOLOv8n если не удалось загрузить YOLOv8m
             try:
                 print("[INFO] Fallback to YOLOv8n model")
-                self.model = YOLO('yolov8n.pt')
-                self.model_path = 'yolov8n.pt'
+                fallback_paths = [
+                    os.path.join('model', 'yolov8n.pt'),
+                    'model/yolov8n.pt',
+                    'yolov8n.pt'
+                ]
+                for path in fallback_paths:
+                    if os.path.exists(path):
+                        self.model = YOLO(path)
+                        self.model_path = path
+                        break
+                else:
+                    self.model = YOLO('yolov8n.pt')
+                    self.model_path = 'yolov8n.pt'
                 self.is_initialized = True
                 print(f"[OK] Fallback model loaded: {self.model_path}")
             except Exception as e2:
