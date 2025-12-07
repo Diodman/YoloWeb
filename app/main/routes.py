@@ -145,3 +145,12 @@ def alerts_page():
     return render_template('alerts.html', 
                          alerts=alerts, 
                          stats=stats)
+
+@main_bp.route('/heatmaps')
+@login_required
+def heatmaps_page():
+    """Страница просмотра тепловых карт"""
+    # Получаем все камеры пользователя
+    cameras = Camera.query.filter_by(user_id=current_user.id).all()
+    
+    return render_template('heatmaps.html', cameras=cameras)

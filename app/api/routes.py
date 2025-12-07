@@ -1232,3 +1232,78 @@ def api_view_saved_image(image_id):
     
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
+
+# API endpoints для тепловой карты
+@api_bp.route('/api/cameras/<int:camera_id>/heatmap', methods=['GET'])
+@login_required
+def api_get_heatmap(camera_id):
+    """Получение тепловой карты для камеры"""
+    try:
+        camera = Camera.query.filter_by(id=camera_id, user_id=current_user.id).first()
+        if not camera:
+            return jsonify({'success': False, 'error': 'Camera not found'}), 404
+        
+        # Параметры запроса
+        width = request.args.get('width', type=int)
+        height = request.args.get('height', type=int)
+        time_range_hours = request.args.get('hours', type=int)  # Если None, берет все данные
+        alpha = request.args.get('alpha', 0.5, type=float)
+        
+        # Импортируем генератор тепловой карты
+        from app.camera.heatmap_generator import heatmap_generator
+        
+        # Генерируем тепловую карту
+        heatmap = heatmap_generator.generate_heatmap(
+            camera_id=camera_id,
+            width=width,
+            height=height,
+            time_range_hours=time_range_hours
+        )
+        
+        if heatmap is None:
+            return jsonify({'success': False, 'error': 'Failed to generate heatmap'}), 500
+        
+        # Конвертируем в base64 для отправки
+        ret, buffer = cv2.imencode('.png', heatmap)
+        if not ret:
+            return jsonify({'success': False, 'error': 'Failed to encode heatmap'}), 500
+        
+        heatmap_base64 = base64.b64encode(buffer).decode('utf-8')
+        
+        # Получаем статистику
+        stats = heatmap_generator.get_heatmap_stats(camera_id, time_range_hours)
+        
+        return jsonify({
+            'success': True,
+            'heatmap': f'data:image/png;base64,{heatmap_base64}',
+            'width': heatmap.shape[1],
+            'height': heatmap.shape[0],
+            'stats': stats
+        })
+    
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@api_bp.route('/api/cameras/<int:camera_id>/heatmap/stats', methods=['GET'])
+@login_required
+def api_get_heatmap_stats(camera_id):
+    """Получение статистики тепловой карты для камеры"""
+    try:
+        camera = Camera.query.filter_by(id=camera_id, user_id=current_user.id).first()
+        if not camera:
+            return jsonify({'success': False, 'error': 'Camera not found'}), 404
+        
+        time_range_hours = request.args.get('hours', type=int)  # Если None, берет все данные
+        
+        from app.camera.heatmap_generator import heatmap_generator
+        stats = heatmap_generator.get_heatmap_stats(camera_id, time_range_hours)
+        
+        return jsonify({
+            'success': True,
+            'stats': stats
+        })
+    
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500

@@ -1,0 +1,288 @@
+{% extends "base.html" %}
+
+{% block title %}YOLO Vision Sentinel | Тепловые карты{% endblock %}
+{% block page_title %}Тепловые карты{% endblock %}
+
+{% block content %}
+<div class="bg-white rounded-lg shadow p-6 mb-8">
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between space-y-4 md:space-y-0">
+        <div>
+            <h2 class="text-lg font-medium text-secondary-900">Тепловые карты перемещений объектов</h2>
+            <p class="text-sm text-secondary-500">Визуализация частых перемещений объектов на основе последних 1000 обнаружений</p>
+        </div>
+    </div>
+</div>
+
+<!-- Выбор камеры -->
+<div class="bg-white rounded-lg shadow p-6 mb-8">
+    <h3 class="text-lg font-medium text-gray-900 mb-4">Выберите камеру</h3>
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {% for camera in cameras %}
+        <button 
+            onclick="loadHeatmap({{ camera.id }}, '{{ camera.name }}')" 
+            class="p-4 border-2 border-gray-200 rounded-lg hover:border-primary-500 hover:bg-primary-50 transition-all text-left"
+            id="camera-btn-{{ camera.id }}">
+            <div class="flex items-center justify-between">
+                <div>
+                    <h4 class="font-medium text-gray-900">{{ camera.name }}</h4>
+                    <p class="text-sm text-gray-500 mt-1">{{ camera.description or 'Без описания' }}</p>
+                    <div class="flex items-center mt-2">
+                        <div class="w-2 h-2 rounded-full {% if camera.status == 'active' %}bg-green-500{% elif camera.status == 'inactive' %}bg-yellow-500{% else %}bg-red-500{% endif %} mr-2"></div>
+                        <span class="text-xs text-gray-500">{{ camera.status.upper() }}</span>
+                    </div>
+                </div>
+                <i data-feather="chevron-right" class="w-5 h-5 text-gray-400"></i>
+            </div>
+        </button>
+        {% endfor %}
+        {% if not cameras %}
+        <div class="col-span-full text-center py-8">
+            <i data-feather="video-off" class="w-16 h-16 text-gray-400 mx-auto mb-4"></i>
+            <p class="text-gray-500">Нет доступных камер</p>
+            <a href="{{ url_for('main.cameras_page') }}" class="mt-4 inline-block px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700">
+                Добавить камеру
+            </a>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Область отображения тепловой карты -->
+<div id="heatmap-container" class="bg-white rounded-lg shadow overflow-hidden hidden">
+    <div class="p-6 border-b border-gray-200">
+        <div class="flex items-center justify-between">
+            <div>
+                <h3 class="text-lg font-medium text-gray-900" id="heatmap-camera-name">Тепловая карта</h3>
+                <p class="text-sm text-gray-500 mt-1">Последние 1000 обнаружений из базы данных</p>
+            </div>
+            <div class="flex items-center space-x-4">
+                <button 
+                    onclick="downloadHeatmap()" 
+                    id="download-btn"
+                    class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 text-sm flex items-center hidden">
+                    <i data-feather="download" class="w-4 h-4 mr-2"></i>
+                    Скачать
+                </button>
+                <button 
+                    onclick="refreshHeatmap()" 
+                    id="refresh-btn"
+                    class="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 text-sm flex items-center hidden">
+                    <i data-feather="refresh-cw" class="w-4 h-4 mr-2"></i>
+                    Обновить
+                </button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Статистика -->
+    <div id="heatmap-stats" class="p-6 border-b border-gray-200 hidden">
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div class="bg-gray-50 rounded-lg p-4">
+                <div class="text-sm text-gray-500">Всего детекций</div>
+                <div class="text-2xl font-bold text-gray-900 mt-1" id="stat-total">0</div>
+            </div>
+            <div class="bg-gray-50 rounded-lg p-4">
+                <div class="text-sm text-gray-500">Активных зон</div>
+                <div class="text-2xl font-bold text-gray-900 mt-1" id="stat-hotspots">0</div>
+            </div>
+            <div class="bg-gray-50 rounded-lg p-4">
+                <div class="text-sm text-gray-500">Первая детекция</div>
+                <div class="text-sm font-medium text-gray-900 mt-1" id="stat-first">-</div>
+            </div>
+            <div class="bg-gray-50 rounded-lg p-4">
+                <div class="text-sm text-gray-500">Последняя детекция</div>
+                <div class="text-sm font-medium text-gray-900 mt-1" id="stat-last">-</div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Индикатор загрузки -->
+    <div id="heatmap-loading" class="p-12 text-center hidden">
+        <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto mb-4"></div>
+        <p class="text-gray-600">Генерация тепловой карты...</p>
+    </div>
+    
+    <!-- Область с тепловой картой -->
+    <div class="p-6">
+        <div class="relative bg-gray-100 rounded-lg overflow-hidden" style="min-height: 400px;">
+            <img id="heatmap-image" class="w-full h-auto" alt="Тепловая карта" style="display: none;">
+            <div id="heatmap-placeholder" class="p-12 text-center text-gray-500">
+                <i data-feather="map" class="w-16 h-16 mx-auto mb-4 text-gray-400"></i>
+                <p>Выберите камеру для просмотра тепловой карты</p>
+            </div>
+        </div>
+        
+        <!-- Легенда -->
+        <div class="mt-6 bg-gray-50 rounded-lg p-4">
+            <h4 class="text-sm font-medium text-gray-900 mb-3">Легенда</h4>
+            <div class="flex items-center space-x-6">
+                <div class="flex items-center">
+                    <div class="w-8 h-4 bg-blue-500 rounded"></div>
+                    <span class="ml-2 text-sm text-gray-600">Редкие детекции</span>
+                </div>
+                <div class="flex items-center">
+                    <div class="w-8 h-4 bg-green-500 rounded"></div>
+                    <span class="ml-2 text-sm text-gray-600">Средняя активность</span>
+                </div>
+                <div class="flex items-center">
+                    <div class="w-8 h-4 bg-yellow-500 rounded"></div>
+                    <span class="ml-2 text-sm text-gray-600">Высокая активность</span>
+                </div>
+                <div class="flex items-center">
+                    <div class="w-8 h-4 bg-red-500 rounded"></div>
+                    <span class="ml-2 text-sm text-gray-600">Очень высокая активность</span>
+                </div>
+            </div>
+            <p class="text-xs text-gray-500 mt-3">
+                <i data-feather="info" class="w-4 h-4 inline mr-1"></i>
+                Более яркие области (красные/желтые) показывают места с наибольшим количеством обнаружений объектов
+            </p>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+let currentCameraId = null;
+let currentCameraName = null;
+let heatmapImageData = null;
+
+document.addEventListener('DOMContentLoaded', function() {
+    feather.replace();
+});
+
+function loadHeatmap(cameraId, cameraName) {
+    currentCameraId = cameraId;
+    currentCameraName = cameraName;
+    
+    // Показываем контейнер
+    document.getElementById('heatmap-container').classList.remove('hidden');
+    document.getElementById('heatmap-stats').classList.remove('hidden');
+    document.getElementById('download-btn').classList.remove('hidden');
+    document.getElementById('refresh-btn').classList.remove('hidden');
+    
+    // Обновляем название камеры
+    document.getElementById('heatmap-camera-name').textContent = `Тепловая карта: ${cameraName}`;
+    
+    // Показываем индикатор загрузки
+    document.getElementById('heatmap-loading').classList.remove('hidden');
+    document.getElementById('heatmap-image').style.display = 'none';
+    document.getElementById('heatmap-placeholder').classList.add('hidden');
+    
+    // Выделяем выбранную камеру
+    document.querySelectorAll('[id^="camera-btn-"]').forEach(btn => {
+        btn.classList.remove('border-primary-500', 'bg-primary-50');
+        btn.classList.add('border-gray-200');
+    });
+    const selectedBtn = document.getElementById(`camera-btn-${cameraId}`);
+    if (selectedBtn) {
+        selectedBtn.classList.remove('border-gray-200');
+        selectedBtn.classList.add('border-primary-500', 'bg-primary-50');
+    }
+    
+    // Получаем размеры контейнера
+    const container = document.querySelector('#heatmap-container .relative');
+    const containerWidth = container.offsetWidth;
+    const containerHeight = Math.max(400, containerWidth * 0.75); // Соотношение 4:3
+    
+    // Загружаем тепловую карту
+    fetch(`/api/cameras/${cameraId}/heatmap?width=${containerWidth}&height=${containerHeight}`)
+        .then(response => response.json())
+        .then(data => {
+            document.getElementById('heatmap-loading').classList.add('hidden');
+            
+            if (data.success && data.heatmap) {
+                // Отображаем тепловую карту
+                const img = document.getElementById('heatmap-image');
+                img.src = data.heatmap;
+                img.style.display = 'block';
+                img.onload = function() {
+                    // Сохраняем данные для скачивания
+                    heatmapImageData = data.heatmap;
+                };
+                
+                // Обновляем статистику
+                if (data.stats) {
+                    const totalUsed = data.stats.total_detections || 0;
+                    const totalInDb = data.stats.total_detections_in_db || 0;
+                    // Показываем количество использованных детекций и общее в БД
+                    if (totalInDb > totalUsed) {
+                        document.getElementById('stat-total').textContent = `${totalUsed} / ${totalInDb}`;
+                        document.getElementById('stat-total').title = `Использовано ${totalUsed} из ${totalInDb} детекций в БД`;
+                    } else {
+                        document.getElementById('stat-total').textContent = totalUsed;
+                    }
+                    document.getElementById('stat-hotspots').textContent = data.stats.hotspots_count || 0;
+                    
+                    if (data.stats.first_detection) {
+                        const firstDate = new Date(data.stats.first_detection);
+                        document.getElementById('stat-first').textContent = firstDate.toLocaleString('ru-RU');
+                    } else {
+                        document.getElementById('stat-first').textContent = '-';
+                    }
+                    
+                    if (data.stats.last_detection) {
+                        const lastDate = new Date(data.stats.last_detection);
+                        document.getElementById('stat-last').textContent = lastDate.toLocaleString('ru-RU');
+                    } else {
+                        document.getElementById('stat-last').textContent = '-';
+                    }
+                }
+            } else {
+                // Показываем сообщение об ошибке
+                document.getElementById('heatmap-placeholder').classList.remove('hidden');
+                document.getElementById('heatmap-placeholder').innerHTML = `
+                    <i data-feather="alert-circle" class="w-16 h-16 mx-auto mb-4 text-red-400"></i>
+                    <p class="text-red-600">Ошибка загрузки тепловой карты</p>
+                    <p class="text-sm text-gray-500 mt-2">${data.error || 'Неизвестная ошибка'}</p>
+                `;
+                feather.replace();
+            }
+        })
+        .catch(error => {
+            document.getElementById('heatmap-loading').classList.add('hidden');
+            document.getElementById('heatmap-placeholder').classList.remove('hidden');
+            document.getElementById('heatmap-placeholder').innerHTML = `
+                <i data-feather="alert-circle" class="w-16 h-16 mx-auto mb-4 text-red-400"></i>
+                <p class="text-red-600">Ошибка загрузки тепловой карты</p>
+                <p class="text-sm text-gray-500 mt-2">${error.message}</p>
+            `;
+            feather.replace();
+            console.error('[ERROR] Heatmap load error:', error);
+        });
+}
+
+function refreshHeatmap() {
+    if (currentCameraId && currentCameraName) {
+        loadHeatmap(currentCameraId, currentCameraName);
+    }
+}
+
+function downloadHeatmap() {
+    if (!heatmapImageData) {
+        alert('Тепловая карта не загружена');
+        return;
+    }
+    
+    // Создаем ссылку для скачивания
+    const link = document.createElement('a');
+    link.href = heatmapImageData;
+    link.download = `heatmap_camera_${currentCameraId}_${new Date().toISOString().split('T')[0]}.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+}
+
+// Обработка изменения размера окна
+window.addEventListener('resize', function() {
+    if (currentCameraId && currentCameraName) {
+        // Перезагружаем тепловую карту с новыми размерами
+        setTimeout(() => {
+            refreshHeatmap();
+        }, 300);
+    }
+});
+</script>
+{% endblock %}
+
