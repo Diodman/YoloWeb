@@ -165,3 +165,5 @@ if __name__ == "__main__":
     for camera_id, status in background_cameras.items():
         print(f"  Камера {camera_id}: статус={status['status']}, детекций={status.get('detection_count', 0)}")
 
+
+

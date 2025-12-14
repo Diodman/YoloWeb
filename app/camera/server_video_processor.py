@@ -285,14 +285,17 @@ class ServerVideoProcessor:
             frame_count = 0
             
             # Гарантируем доступ к базе данных из фонового потока
+            # Контекст приложения должен быть передан при запуске обработки
             from flask import current_app
             try:
                 app = current_app._get_current_object()
                 app_context = app.app_context()
-            except:
-                from app import create_app
-                app = create_app()
-                app_context = app.app_context()
+            except RuntimeError as e:
+                # Если нет активного контекста, логируем ошибку
+                print(f"[WARNING] Cannot get app context for camera {camera_id}: {e}")
+                print(f"[WARNING] Server video processing requires app context. Stopping processing.")
+                self.active_streams[camera_id]['status'] = 'error'
+                return
             
             with app_context:
                 while self.active_streams.get(camera_id, {}).get('status') == 'running':

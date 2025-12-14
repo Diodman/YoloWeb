@@ -221,11 +221,11 @@ class YouTubeStreamDetector:
                                 from flask import current_app
                                 with current_app.app_context():
                                     detections = self._process_frame_detection(camera_id, frame, user_id, current_db, current_Detection)
-                            except RuntimeError:
-                                from app import create_app
-                                app = create_app()
-                                with app.app_context():
-                                    detections = self._process_frame_detection(camera_id, frame, user_id, current_db, current_Detection)
+                            except RuntimeError as e:
+                                # Если нет активного контекста, логируем ошибку
+                                print(f"[WARNING] Cannot process detections for camera {camera_id}: No app context available. {e}")
+                                print(f"[WARNING] Make sure app_context is passed when starting YouTube detection.")
+                                detections = []
                         
                         if detections:
                             detection_count += len(detections)
@@ -363,12 +363,9 @@ class YouTubeStreamDetector:
                     with current_app.app_context():
                         self._do_save_detections(camera_id, detections, user_id, frame, db, Detection)
                 except RuntimeError as e:
-                    print(f"[DEBUG] current_app failed, creating new app context: {e}")
-                    # Если нет активного контекста, создаем новый из app
-                    from app import create_app
-                    app = create_app()
-                    with app.app_context():
-                        self._do_save_detections(camera_id, detections, user_id, frame, db, Detection)
+                    # Если нет активного контекста, логируем ошибку
+                    print(f"[WARNING] Cannot save detections for camera {camera_id}: No app context available. {e}")
+                    print(f"[WARNING] Make sure app_context is passed when starting YouTube detection.")
             
         except Exception as e:
             print(f"[ERROR] YouTube detection save error: {e}")
