@@ -105,6 +105,9 @@
                     </div>
                 </div>
                 
+                <!-- Canvas для тепловой карты (поверх видео) -->
+                <canvas id="heatmap-canvas" class="absolute top-0 left-0 w-full h-full pointer-events-none z-15" style="display: none;"></canvas>
+                
                 <!-- Панель управления детекцией -->
                 <div class="absolute top-4 right-4 z-20">
                     <div class="bg-black bg-opacity-50 rounded-lg p-3 text-white">
@@ -112,6 +115,10 @@
                             <button id="detection-toggle" onclick="toggleDetection()" class="px-3 py-1 bg-green-600 hover:bg-green-700 rounded text-sm">
                                 <i data-feather="eye" class="w-4 h-4 mr-1"></i>
                                 Детекция ВКЛ
+                            </button>
+                            <button id="heatmap-toggle" onclick="toggleHeatmap()" class="px-3 py-1 bg-blue-600 hover:bg-blue-700 rounded text-sm">
+                                <i data-feather="map" class="w-4 h-4 mr-1"></i>
+                                Тепловая карта
                             </button>
                             <div class="text-xs">
                                 <div>Объектов: <span id="detection-count">0</span></div>
@@ -246,15 +253,28 @@ let lastDetectionTime = 0;
 let detectionFPS = 0;
 let frameCount = 0;
 
+// Переменные для тепловой карты
+let heatmapEnabled = false;
+let heatmapCanvas = null;
+let heatmapCtx = null;
+let heatmapImage = null;
+let heatmapUpdateInterval = null;
+
 document.addEventListener('DOMContentLoaded', function() {
     video = document.getElementById('camera-video');
     const cameraStream = document.getElementById('camera-stream');
     const youtubePlayer = document.getElementById('youtube-player');
     detectionCanvas = document.getElementById('detection-canvas');
+    heatmapCanvas = document.getElementById('heatmap-canvas');
     
     if (detectionCanvas) {
         detectionCtx = detectionCanvas.getContext('2d');
         resizeCanvas();
+    }
+    
+    if (heatmapCanvas) {
+        heatmapCtx = heatmapCanvas.getContext('2d');
+        resizeHeatmapCanvas();
     }
     
     if (video) {
@@ -284,6 +304,15 @@ function resizeCanvas() {
         const rect = container.getBoundingClientRect();
         detectionCanvas.width = rect.width;
         detectionCanvas.height = rect.height;
+    }
+}
+
+function resizeHeatmapCanvas() {
+    if (heatmapCanvas) {
+        const container = document.getElementById('video-container');
+        const rect = container.getBoundingClientRect();
+        heatmapCanvas.width = rect.width;
+        heatmapCanvas.height = rect.height;
     }
 }
 
@@ -559,6 +588,12 @@ function drawRealDetections(detections) {
     };
     
     detections.forEach((detection, index) => {
+        // Пропускаем отрисовку боксов для людей
+        const objectType = detection.object_type.toLowerCase();
+        if (objectType === 'person') {
+            return;
+        }
+        
         // Получаем координаты bounding box
         const x1 = detection.bbox_x1 || 0;
         const y1 = detection.bbox_y1 || 0;
@@ -581,7 +616,6 @@ function drawRealDetections(detections) {
         const height = scaledY2 - scaledY1;
         
         // Выбираем цвет в зависимости от типа объекта
-        const objectType = detection.object_type.toLowerCase();
         const color = colors[objectType] || colors['default'];
         
         // Рисуем прямоугольник
@@ -1032,9 +1066,125 @@ document.addEventListener('keydown', function(e) {
     }
 });
 
+// Функция переключения тепловой карты
+function toggleHeatmap() {
+    heatmapEnabled = !heatmapEnabled;
+    const button = document.getElementById('heatmap-toggle');
+    
+    if (heatmapEnabled) {
+        button.className = 'px-3 py-1 bg-green-600 hover:bg-green-700 rounded text-sm';
+        button.innerHTML = '<i data-feather="map" class="w-4 h-4 mr-1"></i>Тепловая карта ВКЛ';
+        
+        // Показываем canvas
+        if (heatmapCanvas) {
+            heatmapCanvas.style.display = 'block';
+        }
+        
+        // Загружаем тепловую карту
+        loadHeatmapOverlay();
+        
+        // Обновляем тепловую карту периодически (каждые 30 секунд)
+        if (heatmapUpdateInterval) {
+            clearInterval(heatmapUpdateInterval);
+        }
+        heatmapUpdateInterval = setInterval(() => {
+            if (heatmapEnabled) {
+                loadHeatmapOverlay();
+            }
+        }, 30000); // Обновляем каждые 30 секунд
+        
+        console.log('[INFO] Heatmap enabled');
+    } else {
+        button.className = 'px-3 py-1 bg-blue-600 hover:bg-blue-700 rounded text-sm';
+        button.innerHTML = '<i data-feather="map" class="w-4 h-4 mr-1"></i>Тепловая карта';
+        
+        // Скрываем canvas
+        if (heatmapCanvas) {
+            heatmapCanvas.style.display = 'none';
+        }
+        
+        // Очищаем canvas
+        if (heatmapCtx) {
+            heatmapCtx.clearRect(0, 0, heatmapCanvas.width, heatmapCanvas.height);
+        }
+        
+        // Останавливаем обновление
+        if (heatmapUpdateInterval) {
+            clearInterval(heatmapUpdateInterval);
+            heatmapUpdateInterval = null;
+        }
+        
+        console.log('[INFO] Heatmap disabled');
+    }
+    
+    feather.replace();
+}
+
+function loadHeatmapOverlay() {
+    if (!heatmapCanvas || !heatmapCtx) return;
+    
+    // Получаем размеры контейнера
+    const container = document.getElementById('video-container');
+    const rect = container.getBoundingClientRect();
+    const width = rect.width;
+    const height = rect.height;
+    
+    // Загружаем тепловую карту с прозрачностью
+    fetch(`/api/cameras/{{ camera.id }}/heatmap/overlay?width=${width}&height=${height}&alpha=0.5`)
+        .then(response => response.json())
+        .then(data => {
+            if (data.success && data.heatmap) {
+                // Создаем изображение из base64
+                const img = new Image();
+                img.onload = function() {
+                    // Очищаем canvas
+                    heatmapCtx.clearRect(0, 0, heatmapCanvas.width, heatmapCanvas.height);
+                    
+                    // Рисуем тепловую карту
+                    heatmapCtx.drawImage(img, 0, 0, heatmapCanvas.width, heatmapCanvas.height);
+                    
+                    heatmapImage = img;
+                    console.log('[INFO] Heatmap overlay loaded');
+                    
+                    // Обновляем информацию о детекциях в кнопке
+                    const button = document.getElementById('heatmap-toggle');
+                    if (data.detection_count !== undefined) {
+                        button.title = `Детекций: ${data.detection_count}. Обновление после 100 новых детекций.`;
+                    }
+                };
+                img.onerror = function() {
+                    console.error('[ERROR] Failed to load heatmap image');
+                };
+                img.src = data.heatmap;
+            } else {
+                console.warn('[WARNING] Heatmap not available:', data.error || 'Unknown error');
+                // Если тепловая карта недоступна (нет детекций), показываем сообщение
+                if (heatmapCtx) {
+                    heatmapCtx.clearRect(0, 0, heatmapCanvas.width, heatmapCanvas.height);
+                    heatmapCtx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+                    heatmapCtx.fillRect(0, 0, heatmapCanvas.width, heatmapCanvas.height);
+                    heatmapCtx.fillStyle = 'white';
+                    heatmapCtx.font = 'bold 16px Arial';
+                    heatmapCtx.textAlign = 'center';
+                    heatmapCtx.fillText('Тепловая карта будет доступна после накопления детекций', 
+                                       heatmapCanvas.width / 2, heatmapCanvas.height / 2);
+                }
+            }
+        })
+        .catch(error => {
+            console.error('[ERROR] Heatmap load error:', error);
+        });
+}
+
 // Обработка изменения размера окна
 window.addEventListener('resize', function() {
     resizeCanvas();
+    resizeHeatmapCanvas();
+    
+    // Перезагружаем тепловую карту при изменении размера
+    if (heatmapEnabled) {
+        loadHeatmapOverlay();
+    }
 });
 
 // Очистка при выходе со страницы

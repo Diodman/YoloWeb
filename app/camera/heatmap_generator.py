@@ -7,6 +7,8 @@ import cv2
 import numpy as np
 from datetime import datetime, timedelta
 from collections import defaultdict
+import os
+import json
 from app.models import Detection, Camera, db
 
 
@@ -15,8 +17,58 @@ class HeatmapGenerator:
         """Инициализация генератора тепловой карты"""
         self.default_width = 640
         self.default_height = 480
+        
+        # Папка для сохранения тепловых карт
+        self.heatmaps_dir = 'static/heatmaps'
+        os.makedirs(self.heatmaps_dir, exist_ok=True)
+        
+        # Файл для хранения метаданных (количество детекций на момент генерации)
+        self.metadata_file = os.path.join(self.heatmaps_dir, 'heatmap_metadata.json')
+        
+        # Загружаем метаданные
+        self.metadata = self._load_metadata()
+        
+        # Порог для обновления тепловой карты (100 детекций)
+        self.update_threshold = 100
     
-    def generate_heatmap(self, camera_id, width=None, height=None, time_range_hours=None, decay_factor=0.95):
+    def _load_metadata(self):
+        """Загрузка метаданных тепловых карт"""
+        if os.path.exists(self.metadata_file):
+            try:
+                with open(self.metadata_file, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+            except:
+                return {}
+        return {}
+    
+    def _save_metadata(self):
+        """Сохранение метаданных тепловых карт"""
+        try:
+            with open(self.metadata_file, 'w', encoding='utf-8') as f:
+                json.dump(self.metadata, f, indent=2)
+        except Exception as e:
+            print(f"[ERROR] Failed to save heatmap metadata: {e}")
+    
+    def _get_heatmap_path(self, camera_id):
+        """Получение пути к сохраненной тепловой карте"""
+        return os.path.join(self.heatmaps_dir, f'heatmap_camera_{camera_id}.png')
+    
+    def _should_update_heatmap(self, camera_id):
+        """
+        Проверка, нужно ли обновлять тепловую карту
+        Возвращает True, если собрано >= 100 новых детекций с момента последней генерации
+        """
+        # Получаем текущее количество детекций для камеры
+        current_count = Detection.query.filter_by(camera_id=camera_id).count()
+        
+        # Получаем количество детекций на момент последней генерации
+        last_count = self.metadata.get(str(camera_id), {}).get('detection_count', 0)
+        
+        # Проверяем, собрано ли достаточно новых детекций
+        new_detections = current_count - last_count
+        return new_detections >= self.update_threshold
+    
+    def generate_heatmap(self, camera_id, width=None, height=None, time_range_hours=None, decay_factor=0.95, force_update=False):
         """
         Генерация тепловой карты для камеры
         
@@ -26,11 +78,33 @@ class HeatmapGenerator:
             height: Высота тепловой карты (если None, используется default_height)
             time_range_hours: Количество часов для анализа (если None, берет все данные)
             decay_factor: Фактор затухания для старых детекций (0-1, чем меньше, тем быстрее затухание)
+            force_update: Принудительное обновление (игнорирует проверку на 100 детекций)
         
         Returns:
             numpy.ndarray: Тепловая карта как изображение (BGR) или None если нет данных
         """
         try:
+            # Проверяем, нужно ли обновлять тепловую карту
+            heatmap_path = self._get_heatmap_path(camera_id)
+            
+            # Если карта существует и не требуется принудительное обновление
+            if not force_update and os.path.exists(heatmap_path):
+                # Проверяем, нужно ли обновлять (собрано >= 100 новых детекций)
+                if not self._should_update_heatmap(camera_id):
+                    # Загружаем сохраненную карту
+                    try:
+                        saved_heatmap = cv2.imread(heatmap_path)
+                        if saved_heatmap is not None:
+                            print(f"[INFO] Using saved heatmap for camera {camera_id}")
+                            return saved_heatmap
+                    except Exception as e:
+                        print(f"[WARNING] Failed to load saved heatmap: {e}")
+                else:
+                    # Нужно обновить (собрано >= 100 новых детекций)
+                    print(f"[INFO] Updating heatmap for camera {camera_id} (100+ new detections)")
+            
+            # Генерируем новую тепловую карту (первая генерация или обновление)
+            print(f"[INFO] Generating heatmap for camera {camera_id}")
             # Определяем размеры тепловой карты
             if width is None or height is None:
                 # Пытаемся получить размеры из последних детекций или используем дефолтные
@@ -89,6 +163,25 @@ class HeatmapGenerator:
             
             # Применяем цветовую карту (от синего к красному)
             heatmap = self._apply_colormap(intensity_map)
+            
+            # Сохраняем тепловую карту
+            if heatmap is not None:
+                try:
+                    cv2.imwrite(heatmap_path, heatmap)
+                    
+                    # Обновляем метаданные
+                    current_count = Detection.query.filter_by(camera_id=camera_id).count()
+                    self.metadata[str(camera_id)] = {
+                        'detection_count': current_count,
+                        'last_update': datetime.now().isoformat(),
+                        'width': heatmap.shape[1],
+                        'height': heatmap.shape[0]
+                    }
+                    self._save_metadata()
+                    
+                    print(f"[INFO] Heatmap saved for camera {camera_id} (detections: {current_count})")
+                except Exception as e:
+                    print(f"[WARNING] Failed to save heatmap: {e}")
             
             return heatmap
             
@@ -183,6 +276,59 @@ class HeatmapGenerator:
                 heatmap_bgr[mask, c] = np.clip(heatmap_bgr[mask, c] * enhancement, 0, 255).astype(np.uint8)
         
         return heatmap_bgr
+    
+    def get_heatmap_overlay(self, camera_id, width=None, height=None, alpha=0.5):
+        """
+        Получение тепловой карты с прозрачностью для наложения на видео
+        
+        Args:
+            camera_id: ID камеры
+            width: Ширина (если None, берется из сохраненной карты или default)
+            height: Высота (если None, берется из сохраненной карты или default)
+            alpha: Прозрачность (0.0 - полностью прозрачная, 1.0 - непрозрачная)
+        
+        Returns:
+            numpy.ndarray: Тепловая карта с альфа-каналом (BGRA) или None
+        """
+        try:
+            # Пытаемся загрузить сохраненную карту
+            heatmap_path = self._get_heatmap_path(camera_id)
+            
+            if os.path.exists(heatmap_path):
+                heatmap = cv2.imread(heatmap_path)
+                if heatmap is not None:
+                    # Изменяем размер, если нужно
+                    if width and height:
+                        heatmap = cv2.resize(heatmap, (width, height))
+                    
+                    # Добавляем альфа-канал
+                    heatmap_bgra = cv2.cvtColor(heatmap, cv2.COLOR_BGR2BGRA)
+                    
+                    # Применяем прозрачность
+                    heatmap_bgra[:, :, 3] = (heatmap_bgra[:, :, 3] * alpha).astype(np.uint8)
+                    
+                    return heatmap_bgra
+            
+            # Если сохраненной карты нет, генерируем новую
+            heatmap = self.generate_heatmap(camera_id, width=width, height=height, force_update=False)
+            if heatmap is not None:
+                # Изменяем размер, если нужно
+                if width and height and (heatmap.shape[1] != width or heatmap.shape[0] != height):
+                    heatmap = cv2.resize(heatmap, (width, height))
+                
+                # Добавляем альфа-канал
+                heatmap_bgra = cv2.cvtColor(heatmap, cv2.COLOR_BGR2BGRA)
+                
+                # Применяем прозрачность
+                heatmap_bgra[:, :, 3] = (heatmap_bgra[:, :, 3] * alpha).astype(np.uint8)
+                
+                return heatmap_bgra
+            
+            return None
+            
+        except Exception as e:
+            print(f"[ERROR] Heatmap overlay generation error: {e}")
+            return None
     
     def get_heatmap_stats(self, camera_id, time_range_hours=None):
         """

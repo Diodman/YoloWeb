@@ -400,17 +400,21 @@ class ServerVideoProcessor:
                             if filter_classes and class_name.lower() not in allowed_classes:
                                 continue  # Пропускаем объекты, которые не люди и не транспорт
                             
-                            # Рисуем bounding box на аннотированном кадре
-                            color = colors.get(class_name, (0, 255, 255))  # Желтый для других
-                            cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), color, 2)
+                            # Пропускаем отрисовку боксов для людей, но сохраняем детекцию
+                            skip_drawing = (class_name.lower() == 'person')
                             
-                            # Добавляем текст с классом и уверенностью
-                            label = f"{class_name}: {conf:.2f}"
-                            label_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)[0]
-                            cv2.rectangle(annotated_frame, (x1, y1 - label_size[1] - 10), 
-                                        (x1 + label_size[0], y1), color, -1)
-                            cv2.putText(annotated_frame, label, (x1, y1 - 5),
-                                       cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+                            if not skip_drawing:
+                                # Рисуем bounding box на аннотированном кадре
+                                color = colors.get(class_name, (0, 255, 255))  # Желтый для других
+                                cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), color, 2)
+                                
+                                # Добавляем текст с классом и уверенностью
+                                label = f"{class_name}: {conf:.2f}"
+                                label_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)[0]
+                                cv2.rectangle(annotated_frame, (x1, y1 - label_size[1] - 10), 
+                                            (x1 + label_size[0], y1), color, -1)
+                                cv2.putText(annotated_frame, label, (x1, y1 - 5),
+                                           cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
                             
                             # Сохраняем детекцию в базу данных (только координаты, тип, время, дату, камеру и id)
                             detection = Detection(
@@ -547,15 +551,16 @@ class ServerVideoProcessor:
                 person_count = 0
                 vehicle_count = 0
                 
-                # Рисуем bounding boxes для всех объектов
+                # Рисуем bounding boxes для всех объектов (кроме людей)
                 for detection in detections:
                     x1, y1, x2, y2 = detection.bbox_x1, detection.bbox_y1, detection.bbox_x2, detection.bbox_y2
                     
                     # Выбираем цвет в зависимости от типа объекта
                     object_type = detection.object_type.lower()
                     if object_type == 'person':
-                        color = (0, 255, 0) if not detection.is_suspicious else (0, 0, 255)
                         person_count += 1
+                        # Пропускаем отрисовку боксов для людей
+                        continue
                     elif object_type in ['car', 'truck', 'bus', 'motorcycle', 'bicycle']:
                         color = (255, 0, 0)
                         vehicle_count += 1

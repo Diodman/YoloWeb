@@ -149,16 +149,17 @@ class HybridDetector:
         else:
             detections.extend(yolo_detections)
         
-        # Рисуем детекции
+        # Рисуем детекции (кроме людей)
         for detection in detections:
             bbox = detection['bbox']
             x1, y1, x2, y2 = bbox
             
+            # Пропускаем отрисовку боксов для людей
+            if detection['class_name'].lower() == 'person':
+                continue
+            
             # Выбираем цвет
-            if detection['class_name'] == 'person':
-                color = (0, 255, 0)  # Зеленый для людей
-            else:
-                color = self.colors[detection.get('class_id', 0) % len(self.colors)]
+            color = self.colors[detection.get('class_id', 0) % len(self.colors)]
             
             # Рисуем bounding box
             cv2.rectangle(annotated_image, (x1, y1), (x2, y2), color, 2)

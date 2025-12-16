@@ -166,6 +166,10 @@ class YOLODetector:
                             }
                             detections.append(detection)
                             
+                            # Пропускаем отрисовку боксов для людей
+                            if class_name.lower() == 'person':
+                                continue
+                            
                             # Рисуем bounding box
                             color = self.colors[class_id % len(self.colors)]
                             cv2.rectangle(annotated_image, (x1, y1), (x2, y2), color, 2)

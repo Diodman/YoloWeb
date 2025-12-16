@@ -1307,3 +1307,57 @@ def api_get_heatmap_stats(camera_id):
     
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
+
+@api_bp.route('/api/cameras/<int:camera_id>/heatmap/overlay', methods=['GET'])
+@login_required
+def api_get_heatmap_overlay(camera_id):
+    """Получение тепловой карты с прозрачностью для наложения на видео"""
+    try:
+        camera = Camera.query.filter_by(id=camera_id, user_id=current_user.id).first()
+        if not camera:
+            return jsonify({'success': False, 'error': 'Camera not found'}), 404
+        
+        # Параметры запроса
+        width = request.args.get('width', type=int)
+        height = request.args.get('height', type=int)
+        alpha = request.args.get('alpha', 0.5, type=float)
+        
+        # Импортируем генератор тепловой карты
+        from app.camera.heatmap_generator import heatmap_generator
+        
+        # Получаем тепловую карту с прозрачностью
+        heatmap_overlay = heatmap_generator.get_heatmap_overlay(
+            camera_id=camera_id,
+            width=width,
+            height=height,
+            alpha=alpha
+        )
+        
+        if heatmap_overlay is None:
+            return jsonify({'success': False, 'error': 'Failed to generate heatmap overlay'}), 500
+        
+        # Конвертируем в base64 для отправки (PNG с альфа-каналом)
+        ret, buffer = cv2.imencode('.png', heatmap_overlay)
+        if not ret:
+            return jsonify({'success': False, 'error': 'Failed to encode heatmap overlay'}), 500
+        
+        heatmap_base64 = base64.b64encode(buffer).decode('utf-8')
+        
+        # Получаем информацию о метаданных
+        metadata = heatmap_generator.metadata.get(str(camera_id), {})
+        
+        return jsonify({
+            'success': True,
+            'heatmap': f'data:image/png;base64,{heatmap_base64}',
+            'width': heatmap_overlay.shape[1],
+            'height': heatmap_overlay.shape[0],
+            'alpha': alpha,
+            'detection_count': metadata.get('detection_count', 0),
+            'last_update': metadata.get('last_update'),
+            'needs_update': heatmap_generator._should_update_heatmap(camera_id)
+        })
+    
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
