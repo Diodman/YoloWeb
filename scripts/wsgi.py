@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""
-WSGI entry point for Gunicorn
-Flask приложение - только веб-сервер
-Фоновая детекция запускается отдельным приложением
-"""
 import os
 import sys
 
