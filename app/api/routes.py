@@ -980,24 +980,51 @@ def api_resolve_alert(alert_id):
 def api_start_server_processing(camera_id):
     """Запуск серверной обработки видеопотока"""
     try:
+        import sys
+        print(f"[API] Received request to start server processing for camera {camera_id}")
+        sys.stdout.flush()
         camera = Camera.query.filter_by(id=camera_id, user_id=current_user.id).first()
         if not camera:
+            print(f"[API] [ERROR] Camera {camera_id} not found")
+            sys.stdout.flush()
             return jsonify({'success': False, 'error': 'Camera not found'}), 404
+        
+        print(f"[API] Camera found: ID={camera.id}, URL={camera.stream_url}, Status={camera.status}")
+        sys.stdout.flush()
+        print(f"[API] Calling server_processor.start_video_processing...")
+        sys.stdout.flush()
+        
+        # Получаем контекст приложения для передачи в поток
+        from flask import current_app
+        app = current_app._get_current_object()
         
         success = server_processor.start_video_processing(
             camera_id=camera_id,
             camera_url=camera.stream_url or 0,
-            user_id=current_user.id
+            user_id=current_user.id,
+            app=app  # Передаем объект приложения
         )
+        
+        print(f"[API] start_video_processing returned: {success}")
+        sys.stdout.flush()
         
         if success:
             camera.status = 'active'
             db.session.commit()
+            print(f"[API] [OK] Server processing started successfully for camera {camera_id}")
+            sys.stdout.flush()
             return jsonify({'success': True, 'message': 'Server processing started successfully'})
         else:
+            print(f"[API] [ERROR] Failed to start server processing for camera {camera_id}")
+            sys.stdout.flush()
             return jsonify({'success': False, 'error': 'Failed to start server processing'}), 500
     
     except Exception as e:
+        import sys
+        print(f"[API] [EXCEPTION] Error starting server processing: {e}")
+        sys.stdout.flush()
+        import traceback
+        traceback.print_exc()
         return jsonify({'success': False, 'error': str(e)}), 500
 
 @api_bp.route('/api/cameras/<int:camera_id>/stop-server', methods=['POST'])

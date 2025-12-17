@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """
 WSGI entry point for Gunicorn
+Flask приложение - только веб-сервер
+Фоновая детекция запускается отдельным приложением
 """
 import os
 import sys
@@ -20,6 +22,9 @@ with app.app_context():
     # Создаем папку для сохраненных изображений
     from app.config import Config
     os.makedirs(Config.SAVED_IMAGES_DIR, exist_ok=True)
+    
+    print("[WSGI] Flask приложение инициализировано")
+    print("[WSGI] Фоновая детекция запускается отдельным приложением")
 
 if __name__ == "__main__":
     app.run(host='0.0.0.0', port=5000)

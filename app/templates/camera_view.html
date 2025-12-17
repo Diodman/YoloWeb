@@ -712,20 +712,52 @@ function initializeStream() {
     const connectionStatus = document.getElementById('connection-status');
     const cameraStream = document.getElementById('camera-stream');
     
-    // Обработчики событий для MJPEG потока
-    cameraStream.addEventListener('load', function() {
+    // Проверяем, что элемент существует
+    if (!cameraStream) {
+        console.error('[ERROR] camera-stream element not found');
         if (loadingIndicator) {
             loadingIndicator.classList.add('hidden');
         }
         if (errorIndicator) {
-            errorIndicator.classList.add('hidden');
+            errorIndicator.classList.remove('hidden');
         }
-        if (connectionStatus) {
-            connectionStatus.textContent = 'Поток с детекциями подключен';
+        return;
+    }
+    
+    let streamLoaded = false;
+    let loadCheckInterval = null;
+    let loadTimeout = null;
+    
+    // Функция для скрытия индикатора загрузки
+    function hideLoadingIndicator() {
+        if (loadingIndicator && !streamLoaded) {
+            streamLoaded = true;
+            loadingIndicator.classList.add('hidden');
+            if (errorIndicator) {
+                errorIndicator.classList.add('hidden');
+            }
+            if (connectionStatus) {
+                connectionStatus.textContent = 'Поток с детекциями подключен';
+            }
+            // Очищаем интервалы и таймауты
+            if (loadCheckInterval) {
+                clearInterval(loadCheckInterval);
+                loadCheckInterval = null;
+            }
+            if (loadTimeout) {
+                clearTimeout(loadTimeout);
+                loadTimeout = null;
+            }
         }
+    }
+    
+    // Обработчики событий для MJPEG потока
+    cameraStream.addEventListener('load', function() {
+        hideLoadingIndicator();
     });
     
     cameraStream.addEventListener('error', function() {
+        streamLoaded = true;
         if (loadingIndicator) {
             loadingIndicator.classList.add('hidden');
         }
@@ -735,7 +767,33 @@ function initializeStream() {
         if (connectionStatus) {
             connectionStatus.textContent = 'Ошибка загрузки потока';
         }
+        // Очищаем интервалы и таймауты
+        if (loadCheckInterval) {
+            clearInterval(loadCheckInterval);
+            loadCheckInterval = null;
+        }
+        if (loadTimeout) {
+            clearTimeout(loadTimeout);
+            loadTimeout = null;
+        }
     });
+    
+    // Проверяем периодически, загрузилось ли изображение (для MJPEG потоков событие load может не сработать)
+    loadCheckInterval = setInterval(function() {
+        // Проверяем, есть ли у изображения размеры (значит оно загрузилось)
+        if (cameraStream.naturalWidth > 0 && cameraStream.naturalHeight > 0) {
+            hideLoadingIndicator();
+        }
+    }, 500); // Проверяем каждые 500мс
+    
+    // Таймаут: скрываем индикатор загрузки через 3 секунды, если нет ошибки
+    // Это для случаев, когда поток работает, но события не срабатывают
+    loadTimeout = setTimeout(function() {
+        if (!streamLoaded && errorIndicator && errorIndicator.classList.contains('hidden')) {
+            // Если нет ошибки, значит поток, вероятно, работает
+            hideLoadingIndicator();
+        }
+    }, 3000);
     
     // Показываем индикатор загрузки сразу
     if (loadingIndicator) {

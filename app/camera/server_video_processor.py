@@ -106,7 +106,7 @@ class ServerVideoProcessor:
                 print(f"[ERROR] Fallback model loading error: {e2}")
                 self.is_initialized = False
     
-    def start_video_processing(self, camera_id, camera_url, user_id):
+    def start_video_processing(self, camera_id, camera_url, user_id, app=None):
         """
         Запуск обработки видеопотока
         
@@ -114,6 +114,7 @@ class ServerVideoProcessor:
             camera_id (int): ID камеры
             camera_url (str): URL видеопотока
             user_id (int): ID пользователя
+            app: Объект Flask приложения для создания контекста
         """
         if not self.is_initialized:
             print("[ERROR] YOLO model not initialized")
@@ -123,13 +124,36 @@ class ServerVideoProcessor:
             print(f"[WARNING] Camera {camera_id} is already processing")
             return False
         
+        # Инициализируем буфер кадров заранее (чтобы избежать "waiting for frames")
+        if camera_id not in self.frame_buffers:
+            # Создаем placeholder кадр
+            import numpy as np
+            placeholder = np.zeros((480, 640, 3), dtype=np.uint8)
+            cv2.putText(placeholder, 'Initializing stream...', (50, 240),
+                       cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+            self.frame_buffers[camera_id] = {
+                'frame': placeholder,
+                'timestamp': datetime.now()
+            }
+        
+        import sys
+        print(f"[SERVER_PROCESSOR] Preparing to start video processing thread for camera {camera_id}")
+        sys.stdout.flush()
+        print(f"[SERVER_PROCESSOR] Camera URL: {camera_url}")
+        sys.stdout.flush()
+        
         # Запускаем обработку в отдельном потоке
         thread = threading.Thread(
             target=self._process_video_stream,
-            args=(camera_id, camera_url, user_id),
+            args=(camera_id, camera_url, user_id, app),
             daemon=True
         )
+        
+        print(f"[SERVER_PROCESSOR] Starting thread for camera {camera_id}...")
+        sys.stdout.flush()
         thread.start()
+        print(f"[SERVER_PROCESSOR] Thread started for camera {camera_id}, thread ID: {thread.ident}")
+        sys.stdout.flush()
         
         self.active_streams[camera_id] = {
             'thread': thread,
@@ -150,7 +174,7 @@ class ServerVideoProcessor:
             'last_update': datetime.now()
         }
         
-        print(f"[INFO] Started video processing for camera {camera_id}")
+        print(f"[SERVER_PROCESSOR] [OK] Started video processing for camera {camera_id}")
         return True
     
     def stop_video_processing(self, camera_id):
@@ -170,8 +194,16 @@ class ServerVideoProcessor:
             return self.frame_buffers[camera_id]['frame']
         return None
     
-    def _process_video_stream(self, camera_id, camera_url, user_id):
+    def _process_video_stream(self, camera_id, camera_url, user_id, app=None):
         """Основной цикл обработки видеопотока"""
+        import sys
+        print(f"[SERVER_PROCESSOR] Starting video processing thread for camera {camera_id}")
+        sys.stdout.flush()
+        print(f"[SERVER_PROCESSOR] Camera URL: {camera_url}")
+        sys.stdout.flush()
+        print(f"[SERVER_PROCESSOR] User ID: {user_id}")
+        sys.stdout.flush()
+        
         cap = None
         consecutive_errors = 0
         max_consecutive_errors = 10  # Максимум ошибок подряд перед переподключением
@@ -182,6 +214,11 @@ class ServerVideoProcessor:
             is_youtube = 'youtube.com' in camera_url or 'youtu.be' in camera_url
             is_hls = '.m3u8' in str(camera_url)
             is_tcp = is_tcp_url(camera_url)
+            is_rtsp = is_rtsp_url(camera_url)
+            
+            import sys
+            print(f"[SERVER_PROCESSOR] Stream type detection: RTSP={is_rtsp}, TCP={is_tcp}, HLS={is_hls}, YouTube={is_youtube}, GoogleDrive={is_google_drive}")
+            sys.stdout.flush()
             
             if is_google_drive:
                 # Для Google Drive используем специальный процессор
@@ -208,14 +245,16 @@ class ServerVideoProcessor:
                 # Продолжаем обработку, если удалось открыть - переходим к основному циклу
             else:
                 # Для RTSP, TCP и других потоков используем универсальную функцию
-                if is_rtsp_url(camera_url):
+                if is_rtsp:
                     # RTSP поток
-                    print(f"[INFO] Opening RTSP stream for camera {camera_id}: {camera_url}")
+                    print(f"[SERVER_PROCESSOR] Opening RTSP stream for camera {camera_id}: {camera_url}")
                     cap = open_video_stream(camera_url)
+                    print(f"[SERVER_PROCESSOR] RTSP stream open result: cap={cap}, isOpened={cap.isOpened() if cap else False}")
                 elif is_tcp:
                     # TCP поток (MPEG-TS через TCP)
-                    print(f"[INFO] Opening TCP stream for camera {camera_id}: {camera_url}")
+                    print(f"[SERVER_PROCESSOR] Opening TCP stream for camera {camera_id}: {camera_url}")
                     cap = open_video_stream(camera_url)
+                    print(f"[SERVER_PROCESSOR] TCP stream open result: cap={cap}, isOpened={cap.isOpened() if cap else False}")
                 elif isinstance(camera_url, int) or (isinstance(camera_url, str) and camera_url.isdigit()):
                     # Веб-камера
                     cap = open_video_stream(camera_url)
@@ -265,39 +304,67 @@ class ServerVideoProcessor:
             
             # Проверяем, что поток открыт (для всех типов потоков)
             if not cap or not cap.isOpened():
-                print(f"[ERROR] Cannot open video stream: {camera_url}")
-                print(f"[ERROR] Resolved path was: {resolved_path if 'resolved_path' in locals() else 'N/A'}")
+                print(f"[SERVER_PROCESSOR] [ERROR] Cannot open video stream: {camera_url}")
+                print(f"[SERVER_PROCESSOR] [ERROR] Resolved path was: {resolved_path if 'resolved_path' in locals() else 'N/A'}")
+                print(f"[SERVER_PROCESSOR] [ERROR] cap object: {cap}")
                 # Очищаем буфер и обновляем статус
                 if camera_id in self.active_streams:
                     self.active_streams[camera_id]['status'] = 'error'
+                # Удаляем placeholder кадр
+                if camera_id in self.frame_buffers:
+                    del self.frame_buffers[camera_id]
                 return
             
             print(f"[INFO] Video stream opened for camera {camera_id}: {resolved_path if 'resolved_path' in locals() else camera_url}")
+            
+            # Для RTSP потоков добавляем задержку и пропускаем первые кадры для стабилизации
+            if is_rtsp_url(camera_url):
+                print(f"[INFO] Waiting for RTSP stream to stabilize...")
+                time.sleep(2)  # Даем потоку время на инициализацию
+                # Пропускаем первые несколько кадров (могут быть пустыми или поврежденными)
+                for i in range(5):
+                    ret, frame = cap.read()
+                    if ret and frame is not None:
+                        print(f"[INFO] Skipped initial frame {i+1}/5")
+                    else:
+                        print(f"[WARNING] Initial frame {i+1}/5 was empty")
+                    time.sleep(0.1)
+                print(f"[INFO] RTSP stream stabilized, starting processing")
             
             # Получаем информацию о видео
             try:
                 fps = cap.get(cv2.CAP_PROP_FPS)
                 frame_count_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-                print(f"[INFO] Video info: FPS={fps}, Total frames={frame_count_total}")
-            except:
-                print(f"[INFO] Video info: не удалось получить информацию о потоке")
+                width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+                height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+                print(f"[INFO] Video info: FPS={fps}, Resolution={width}x{height}, Total frames={frame_count_total if frame_count_total > 0 else 'N/A (stream)'}")
+            except Exception as e:
+                print(f"[INFO] Video info: не удалось получить информацию о потоке: {e}")
             
             frame_count = 0
             
             # Гарантируем доступ к базе данных из фонового потока
             # Контекст приложения должен быть передан при запуске обработки
-            from flask import current_app
-            try:
-                app = current_app._get_current_object()
-                app_context = app.app_context()
-            except RuntimeError as e:
-                # Если нет активного контекста, логируем ошибку
-                print(f"[WARNING] Cannot get app context for camera {camera_id}: {e}")
-                print(f"[WARNING] Server video processing requires app context. Stopping processing.")
-                self.active_streams[camera_id]['status'] = 'error'
-                return
+            if app is None:
+                # Пытаемся получить контекст из current_app
+                try:
+                    from flask import current_app
+                    app = current_app._get_current_object()
+                except RuntimeError as e:
+                    print(f"[SERVER_PROCESSOR] [ERROR] Cannot get app context for camera {camera_id}: {e}")
+                    print(f"[SERVER_PROCESSOR] [ERROR] Server video processing requires app context. Stopping processing.")
+                    if camera_id in self.active_streams:
+                        self.active_streams[camera_id]['status'] = 'error'
+                    # Удаляем буфер кадра при ошибке
+                    if camera_id in self.frame_buffers:
+                        del self.frame_buffers[camera_id]
+                    return
             
-            with app_context:
+            # Создаем контекст приложения для работы с БД
+            app_context = app.app_context()
+            app_context.push()
+            
+            try:
                 while self.active_streams.get(camera_id, {}).get('status') == 'running':
                     ret, frame = cap.read()
                     if not ret or frame is None:
@@ -331,15 +398,28 @@ class ServerVideoProcessor:
                     
                     frame_count += 1
                     
+                    # Логируем первый успешный кадр
+                    if frame_count == 1:
+                        print(f"[OK] First frame successfully read from camera {camera_id}, size: {frame.shape}")
+                    
                     # Обрабатываем каждый кадр для стрима с детекциями
                     # Небольшая задержка для снижения нагрузки (10 FPS)
                     self._process_frame(camera_id, frame, user_id)
                     time.sleep(0.1)  # ~10 FPS для обработки
+            finally:
+                # Закрываем контекст приложения
+                app_context.pop()
         
         except Exception as e:
-            print(f"[ERROR] Video processing error for camera {camera_id}: {e}")
+            print(f"[SERVER_PROCESSOR] [ERROR] Video processing error for camera {camera_id}: {e}")
             import traceback
             traceback.print_exc()
+            # Обновляем статус на ошибку
+            if camera_id in self.active_streams:
+                self.active_streams[camera_id]['status'] = 'error'
+            # Удаляем буфер кадра при ошибке
+            if camera_id in self.frame_buffers:
+                del self.frame_buffers[camera_id]
         finally:
             if cap:
                 cap.release()
@@ -469,16 +549,7 @@ class ServerVideoProcessor:
     def _get_class_name(self, class_id):
         """Получение имени класса по ID"""
         class_names = [
-            'person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 'train', 'truck', 'boat',
-            'traffic light', 'fire hydrant', 'stop sign', 'parking meter', 'bench', 'bird', 'cat',
-            'dog', 'horse', 'sheep', 'cow', 'elephant', 'bear', 'zebra', 'giraffe', 'backpack',
-            'umbrella', 'handbag', 'tie', 'suitcase', 'frisbee', 'skis', 'snowboard', 'sports ball',
-            'kite', 'baseball bat', 'baseball glove', 'skateboard', 'surfboard', 'tennis racket',
-            'bottle', 'wine glass', 'cup', 'fork', 'knife', 'spoon', 'bowl', 'banana', 'apple',
-            'sandwich', 'orange', 'broccoli', 'carrot', 'hot dog', 'pizza', 'donut', 'cake',
-            'chair', 'couch', 'potted plant', 'bed', 'dining table', 'toilet', 'tv', 'laptop',
-            'mouse', 'remote', 'keyboard', 'cell phone', 'microwave', 'oven', 'toaster', 'sink',
-            'refrigerator', 'book', 'clock', 'vase', 'scissors', 'teddy bear', 'hair drier', 'toothbrush'
+            'person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 'train', 'truck'
         ]
         
         if class_id < len(class_names):

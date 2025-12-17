@@ -29,18 +29,11 @@ def main():
     print(f"Интервал сохранения: {Config.SAVE_INTERVAL} сек")
     print(f"Максимум изображений: {Config.MAX_SAVED_IMAGES}")
     print("=" * 60)
+    print("[INFO] Flask приложение запускается отдельно от фоновой детекции")
+    print("[INFO] Для запуска фоновой детекции используйте scripts/background_detection_app.py")
+    print("=" * 60)
     
-    # Автоматический запуск фоновой детекции для всех активных камер
-    try:
-        from scripts.auto_start_youtube_simple import auto_start_all_cameras_detection
-        auto_start_all_cameras_detection(app)  # Передаем app для доступа к БД
-        print("[OK] Фоновая детекция для всех активных камер автоматически запущена")
-    except Exception as e:
-        print(f"[WARNING] Не удалось запустить фоновую детекцию: {e}")
-        import traceback
-        traceback.print_exc()
-    
-    print("[START] Starting YOLO Vision Sentinel...")
+    print("[START] Starting Flask Web Server...")
     print("[INFO] YOLO object detection: ENABLED")
     print("[INFO] Dashboard: http://localhost:5000")
     print("[INFO] Cameras: http://localhost:5000/cameras")
